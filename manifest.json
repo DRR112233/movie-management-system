@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "观影助手",
+  "version": "0.1.0",
+  "description": "多平台观影记录汇总（本地存储）",
+  "action": { "default_popup": "popup.html" },
+  "permissions": ["storage", "activeTab", "scripting", "downloads"],
+  "host_permissions": [
+    "https://v.qq.com/*",
+    "https://v.iqiyi.com/*",
+    "https://www.iqiyi.com/*",
+    "https://www.mgtv.com/*",
+    "https://api.themoviedb.org/*",
+    "https://image.tmdb.org/*",
+    "https://dashscope.aliyuncs.com/*",
+    "https://api.deepseek.com/*",
+    "https://api.moonshot.ai/*",
+    "https://open.bigmodel.cn/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "options_ui": { "page": "options.html" },
+  "content_scripts": [{
+    "matches": [
+      "https://v.qq.com/*",
+      "https://v.iqiyi.com/*",
+      "https://www.iqiyi.com/*",
+      "https://www.mgtv.com/*"
+    ],
+    "js": ["content_script.js"],
+    "run_at": "document_idle"
+  }]
+}

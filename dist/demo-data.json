@@ -1,0 +1,12 @@
+[
+  {"id":"r1","platform":"tencent","title":"示例电影 A","url":"https://v.qq.com/x/cover/example1.html","watch_start":"2026-01-30T20:30:00Z","duration_seconds":2700,"thumbnail_url":"https://via.placeholder.com/160x90.png?text=A","raw_meta":{}},
+  {"id":"r2","platform":"iqiyi","title":"示例剧集 B 第1集","url":"https://v.iqiyi.com/v_19rrexample.html","watch_start":"2026-01-28T21:00:00Z","duration_seconds":1800,"thumbnail_url":"https://via.placeholder.com/160x90.png?text=B","raw_meta":{}},
+  {"id":"r3","platform":"youku","title":"示例纪录片 C","url":"https://www.youku.com/playlist_example","watch_start":"2026-01-25T19:15:00Z","duration_seconds":3600,"thumbnail_url":"https://via.placeholder.com/160x90.png?text=C","raw_meta":{}},
+  {"id":"r4","platform":"tencent","title":"示例综艺 D","url":"https://v.qq.com/x/cover/example4.html","watch_start":"2026-01-20T18:00:00Z","duration_seconds":1500,"thumbnail_url":"https://via.placeholder.com/160x90.png?text=D","raw_meta":{}},
+  {"id":"r5","platform":"iqiyi","title":"示例电影 E","url":"https://v.iqiyi.com/v_19rrexample2.html","watch_start":"2026-01-15T20:00:00Z","duration_seconds":5400,"thumbnail_url":"https://via.placeholder.com/160x90.png?text=E","raw_meta":{}},
+  {"id":"r6","platform":"youku","title":"示例短片 F","url":"https://www.youku.com/short_example","watch_start":"2026-01-10T12:00:00Z","duration_seconds":600,"thumbnail_url":"https://via.placeholder.com/160x90.png?text=F","raw_meta":{}},
+  {"id":"r7","platform":"tencent","title":"示例电影 G","url":"https://v.qq.com/x/cover/example7.html","watch_start":"2026-01-05T22:00:00Z","duration_seconds":7200,"thumbnail_url":"https://via.placeholder.com/160x90.png?text=G","raw_meta":{}},
+  {"id":"r8","platform":"iqiyi","title":"示例剧集 H 第2集","url":"https://v.iqiyi.com/v_19rrexample3.html","watch_start":"2025-12-30T20:00:00Z","duration_seconds":2100,"thumbnail_url":"https://via.placeholder.com/160x90.png?text=H","raw_meta":{}},
+  {"id":"r9","platform":"youku","title":"示例纪录片 I","url":"https://www.youku.com/playlist_example2","watch_start":"2025-12-20T16:30:00Z","duration_seconds":4800,"thumbnail_url":"https://via.placeholder.com/160x90.png?text=I","raw_meta":{}},
+  {"id":"r10","platform":"tencent","title":"示例电影 J","url":"https://v.qq.com/x/cover/example10.html","watch_start":"2025-12-10T20:00:00Z","duration_seconds":3600,"thumbnail_url":"https://via.placeholder.com/160x90.png?text=J","raw_meta":{}}
+]

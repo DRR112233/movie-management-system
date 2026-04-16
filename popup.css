@@ -1,0 +1,26 @@
+*{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial}
+body{width:380px;height:600px;background:#1a1a1a;color:#e0e0e0}
+.popup{display:flex;flex-direction:column;height:100%;padding:12px}
+.header{display:flex;justify-content:space-between;align-items:center;height:60px}
+.title{font-size:16px;font-weight:600}
+.actions button{background:#2d2d2d;color:#e0e0e0;border:1px solid #404040;padding:6px 8px;border-radius:6px;margin-left:6px}
+.overview{display:flex;gap:12px;height:120px;margin-top:8px}
+.card{flex:1;background:#2d2d2d;padding:12px;border-radius:8px;border:1px solid #404040}
+.card .label{font-size:12px;color:#cfcfcf}
+.card .value{font-size:18px;margin-top:8px}
+.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.controls select, .controls button, .controls input{background:#2d2d2d;color:#e0e0e0;border:1px solid #404040;padding:6px;border-radius:6px;font-size:12px}
+.controls select{min-width:110px}
+.controls input#keyword{flex:1 1 100%}
+.list{flex:1;margin-top:8px;overflow:auto;padding-right:6px}
+.record{display:flex;gap:10px;background:#2d2d2d;padding:8px;border-radius:8px;border:1px solid #404040;margin-bottom:8px;align-items:center}
+.record img{width:64px;height:40px;object-fit:cover;border-radius:4px}
+.record .meta{flex:1}
+.record .meta .title{font-weight:600}
+.record .meta .sub{font-size:12px;color:#cfcfcf;margin-top:6px}
+.record .actions button{background:transparent;border:none;color:#e0e0e0}
+.tmdb-status{font-size:11px;color:#888;margin-top:4px;flex-basis:100%}
+.tmdb-rating{color:#f5a623;font-size:12px;margin-left:4px}
+.footer{min-height:44px;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:8px;padding:4px 0}
+.footer button, .footer select{background:#404040;color:#fff;border:none;padding:8px 12px;border-radius:6px;font-size:13px;min-height:36px;line-height:1.2;box-sizing:border-box;cursor:pointer}
+.footer select{min-width:80px}
