@@ -31,7 +31,8 @@ export default function GalleryModal({ movie, onClose, onUpdate, disableEditing 
 
   const handleRate = (rating: number) => {
     if (disableEditing) return;
-    onUpdate({ ...movie, myRating: rating * 2 });
+    const normalized = Math.max(0, Math.min(10, Math.round(rating)));
+    onUpdate({ ...movie, myRating: normalized });
   };
 
   const toggleFavorite = () => {
@@ -199,15 +200,32 @@ export default function GalleryModal({ movie, onClose, onUpdate, disableEditing 
                   </button>
                 </div>
                 <div className="flex items-center gap-1">
-                  {[1, 2, 3, 4, 5].map((star) => (
-                    <Star
-                      key={star}
-                      onClick={() => handleRate(star)}
-                      className={`w-8 h-8 cursor-pointer transition-colors ${
-                        star <= movie.myRating / 2 ? 'fill-black text-black' : 'text-gray-200 hover:text-gray-400'
-                      }`}
-                    />
-                  ))}
+                  {[0, 1, 2, 3, 4].map((idx) => {
+                    const score = Number(movie.myRating) || 0;
+                    const fillPercent = Math.max(0, Math.min(100, (score - idx * 2) * 50));
+                    return (
+                      <div key={idx} className="relative w-8 h-8">
+                        <Star className="w-8 h-8 text-gray-200" />
+                        <div className="absolute inset-0 overflow-hidden pointer-events-none" style={{ width: `${fillPercent}%` }}>
+                          <Star className="w-8 h-8 fill-black text-black" />
+                        </div>
+                        <button
+                          type="button"
+                          className="absolute left-0 top-0 w-1/2 h-full"
+                          onClick={() => handleRate(idx * 2 + 1)}
+                          disabled={disableEditing}
+                          aria-label={`评分 ${idx * 2 + 1} 分`}
+                        />
+                        <button
+                          type="button"
+                          className="absolute right-0 top-0 w-1/2 h-full"
+                          onClick={() => handleRate(idx * 2 + 2)}
+                          disabled={disableEditing}
+                          aria-label={`评分 ${idx * 2 + 2} 分`}
+                        />
+                      </div>
+                    );
+                  })}
                   <span className="ml-3 text-lg font-mono text-gray-400">{movie.myRating}/10</span>
                 </div>
               </div>

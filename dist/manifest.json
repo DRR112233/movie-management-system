@@ -6,20 +6,16 @@
   "action": { "default_popup": "popup.html" },
   "permissions": ["storage", "activeTab", "scripting", "downloads"],
   "host_permissions": [
-    "*://*/*",
     "https://v.qq.com/*",
     "https://v.iqiyi.com/*",
     "https://www.iqiyi.com/*",
-    "https://www.youku.com/*",
     "https://www.mgtv.com/*",
     "https://api.themoviedb.org/*",
     "https://image.tmdb.org/*",
     "https://dashscope.aliyuncs.com/*",
     "https://api.deepseek.com/*",
     "https://api.moonshot.ai/*",
-    "https://open.bigmodel.cn/*",
-    "http://127.0.0.1:7242/*",
-    "http://127.0.0.1:7937/*"
+    "https://open.bigmodel.cn/*"
   ],
   "background": { "service_worker": "background.js" },
   "options_ui": { "page": "options.html" },
@@ -28,7 +24,6 @@
       "https://v.qq.com/*",
       "https://v.iqiyi.com/*",
       "https://www.iqiyi.com/*",
-      "https://www.youku.com/*",
       "https://www.mgtv.com/*"
     ],
     "js": ["content_script.js"],

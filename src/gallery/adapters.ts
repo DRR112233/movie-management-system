@@ -27,6 +27,7 @@ export function recordToMovie(r: WatchRecord): Movie {
     title: (r.title || r.url || '').trim() || '未命名',
     poster,
     watchUrl: (r.url || '').trim(),
+    watchStart: (r.watch_start || '').trim(),
     platform: (r.platform || '').trim() || '—',
     progress: clamp01to100(progressRaw),
     myRating: Number.isFinite(myRating) ? myRating : 0,

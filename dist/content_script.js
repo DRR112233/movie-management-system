@@ -85,7 +85,7 @@
               if(!link){
                 if(vid) link = 'https://v.qq.com/x/cover/' + vid + '.html';
                 else if(cid) link = 'https://v.qq.com/x/cover/' + cid + '.html';
-                else link = normalizeUrl(location.href) + '#item-' + genId(title || String(Math.random()));
+                else link = normalizeUrl(location.href) + '#item-' + genId([title, item.textContent || '', location.pathname].join('|'));
               }
               const id = vid ? ('tencent_'+vid) : (cid ? ('tencent_cid_'+cid) : genId(link));
               let watch_start = new Date().toISOString();
@@ -481,7 +481,7 @@
                   link = normalizeUrl(hrefCandidate);
                 }
               }else{
-                link = location.origin + location.pathname + '#hint-' + Math.random().toString(36).slice(2,8);
+                link = location.origin + location.pathname + '#hint-' + genId([title, card.textContent || '', sectionLabel || ''].join('|'));
               }
               let title = (card.querySelector('[title]')?.getAttribute('title') || card.querySelector('a')?.textContent || card.textContent || '').trim();
               if(!title) return;

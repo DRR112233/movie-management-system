@@ -3,6 +3,7 @@ export interface Movie {
   title: string;
   poster: string;
   watchUrl: string;
+  watchStart: string;
   platform: string;
   progress: number;
   myRating: number;

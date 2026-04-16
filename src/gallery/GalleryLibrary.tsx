@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import { Star, Heart } from 'lucide-react';
 import { platformDisplayName } from '@/lib/platformLabels';
 import type { Movie } from './types';
+import { filterAndSortMovies, type GalleryMatch, type GallerySort } from './libraryFilter';
 
 interface GalleryLibraryProps {
   movies: Movie[];
@@ -12,28 +13,22 @@ interface GalleryLibraryProps {
 export default function GalleryLibrary({ movies, onSelectMovie }: GalleryLibraryProps) {
   const [keyword, setKeyword] = useState('');
   const [platform, setPlatform] = useState('全部');
-  const [sort, setSort] = useState<'最近优先' | '最早优先'>('最近优先');
-  const [match, setMatch] = useState<'全部' | '已匹配' | '未匹配'>('全部');
+  const [sort, setSort] = useState<GallerySort>('最近优先');
+  const [match, setMatch] = useState<GalleryMatch>('全部');
   const [favoriteOnly, setFavoriteOnly] = useState(false);
   const [ratedOnly, setRatedOnly] = useState(false);
   const [minProgress, setMinProgress] = useState(0);
 
   const list = useMemo(() => {
-    let next = movies.slice();
-    const kw = keyword.trim().toLowerCase();
-    if (kw) next = next.filter((m) => (m.title || '').toLowerCase().includes(kw));
-    if (platform !== '全部') {
-      next = next.filter((m) => m.platform === platform);
-    }
-    if (match === '已匹配') next = next.filter((m) => m.matchStatus === 'matched');
-    if (match === '未匹配') next = next.filter((m) => m.matchStatus === 'unmatched');
-    if (favoriteOnly) next = next.filter((m) => m.favorite);
-    if (ratedOnly) next = next.filter((m) => m.myRating > 0);
-    if (minProgress > 0) next = next.filter((m) => (m.progress || 0) >= minProgress);
-    if (sort === '最早优先') {
-      next = next.slice().reverse();
-    }
-    return next;
+    return filterAndSortMovies(movies, {
+      keyword,
+      platform,
+      sort,
+      match,
+      favoriteOnly,
+      ratedOnly,
+      minProgress,
+    });
   }, [movies, keyword, platform, sort, match, favoriteOnly, ratedOnly, minProgress]);
 
   const platformOptions = useMemo(() => {
@@ -77,7 +72,7 @@ export default function GalleryLibrary({ movies, onSelectMovie }: GalleryLibrary
           <span className="uppercase tracking-widest text-[10px] font-bold text-gray-400">匹配</span>
           <select
             value={match}
-            onChange={(e) => setMatch(e.target.value as any)}
+            onChange={(e) => setMatch(e.target.value as GalleryMatch)}
             className="bg-transparent border-b border-gray-300 pb-1 outline-none hover:border-black focus:border-black transition-colors cursor-pointer"
           >
             <option>全部</option>

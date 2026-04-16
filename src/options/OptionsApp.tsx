@@ -4,38 +4,19 @@ import { useChromeStorageContext } from '@/context/ChromeStorageContext';
 import { motion } from 'motion/react';
 import { Save, RotateCcw } from 'lucide-react';
 import type { AppSettings } from '@/types';
-
-const defaultSettings: AppSettings = {
-  defaultPlatform: 'all',
-  defaultSort: 'desc',
-  minProgress: '',
-  metadataSource: 'tmdb',
-  tmdbProxyBaseUrl: '',
-  tmdbApiKey: '',
-  tmdbAccessToken: '',
-  llmProvider: 'deepseek',
-  llmApiKey: '',
-  llmBaseUrl: '',
-  llmModel: 'gpt-3.5-turbo',
-  customCss: '',
-  visualCss: '',
-  fontPreset: 'playful',
-  bgmEnabled: false,
-  bgmVolume: 0.2,
-  bgmAudioDataUrl: '',
-  bgmAudioName: '',
-};
+import { DEFAULT_SETTINGS, normalizeAppSettings } from '@/lib/appSettings';
+import { PLATFORM_OPTIONS } from '@/lib/platforms';
 
 export default function OptionsApp() {
   const { theme } = useTheme();
   const { settings, loadSettings, saveSettings, isExtension } = useChromeStorageContext();
-  const [form, setForm] = useState<AppSettings>(defaultSettings);
+  const [form, setForm] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [saved, setSaved] = useState(false);
   const [showCustomLlm, setShowCustomLlm] = useState(false);
 
   useEffect(() => {
     loadSettings((s) => {
-      setForm({ ...defaultSettings, ...s });
+      setForm(normalizeAppSettings(s));
       setShowCustomLlm((s.llmProvider || '') === 'custom');
     });
   }, [loadSettings]);
@@ -53,8 +34,8 @@ export default function OptionsApp() {
   };
 
   const handleReset = () => {
-    saveSettings(defaultSettings, () => {
-      setForm(defaultSettings);
+    saveSettings(DEFAULT_SETTINGS, () => {
+      setForm(DEFAULT_SETTINGS);
       setShowCustomLlm(false);
     });
   };
@@ -81,11 +62,11 @@ export default function OptionsApp() {
               value={form.defaultPlatform}
               onChange={(e) => update('defaultPlatform', e.target.value)}
             >
-              <option value="all">全部</option>
-              <option value="tencent">腾讯视频</option>
-              <option value="iqiyi">爱奇艺</option>
-              <option value="youku">优酷</option>
-              <option value="mgtv">芒果TV</option>
+              {PLATFORM_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
             </select>
             <label className="block text-sm font-medium text-[var(--color-primary-text)]">默认排序</label>
             <select

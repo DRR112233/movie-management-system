@@ -1,26 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import type { WatchRecord, AppSettings } from '@/types';
-
-const defaultSettings: AppSettings = {
-  defaultPlatform: 'all',
-  defaultSort: 'desc',
-  minProgress: '',
-  metadataSource: 'tmdb',
-  tmdbProxyBaseUrl: '',
-  tmdbApiKey: '',
-  tmdbAccessToken: '',
-  llmProvider: 'deepseek',
-  llmApiKey: '',
-  llmBaseUrl: '',
-  llmModel: 'gpt-3.5-turbo',
-  customCss: '',
-  visualCss: '',
-  fontPreset: 'playful',
-  bgmEnabled: false,
-  bgmVolume: 0.2,
-  bgmAudioDataUrl: '',
-  bgmAudioName: '',
-};
+import { DEFAULT_SETTINGS, normalizeAppSettings } from '@/lib/appSettings';
+import { normalizeRecords } from '@/lib/records';
 
 interface ChromeStorageContextType {
   records: WatchRecord[];
@@ -37,7 +18,7 @@ const ChromeStorageContext = createContext<ChromeStorageContextType | undefined>
 
 function useChromeStorage() {
   const [records, setRecordsState] = useState<WatchRecord[]>([]);
-  const [settings, setSettingsState] = useState<AppSettings>(defaultSettings);
+  const [settings, setSettingsState] = useState<AppSettings>(DEFAULT_SETTINGS);
   const isExtension = typeof chrome !== 'undefined' && !!chrome.storage?.local;
 
   const loadRecords = useCallback((cb: (r: WatchRecord[]) => void) => {
@@ -45,8 +26,12 @@ function useChromeStorage() {
       cb([]);
       return;
     }
-    chrome.storage.local.get(['records'], (res) => {
-      const list = Array.isArray(res.records) ? res.records : [];
+    chrome.runtime.sendMessage({ type: 'GET_RECORDS' }, (resp: { ok?: boolean; records?: WatchRecord[] }) => {
+      if (chrome.runtime.lastError) {
+        cb([]);
+        return;
+      }
+      const list = resp?.ok ? normalizeRecords(resp.records) : [];
       setRecordsState(list);
       cb(list);
     });
@@ -65,11 +50,11 @@ function useChromeStorage() {
 
   const loadSettings = useCallback((cb: (s: AppSettings) => void) => {
     if (!isExtension) {
-      cb(defaultSettings);
+      cb(DEFAULT_SETTINGS);
       return;
     }
     chrome.storage.local.get(['settings'], (res) => {
-      const s = { ...defaultSettings, ...(res.settings || {}) };
+      const s = normalizeAppSettings(res.settings || {});
       setSettingsState(s);
       cb(s);
     });
@@ -81,7 +66,7 @@ function useChromeStorage() {
       return;
     }
     setSettingsState((prev) => {
-      const next = { ...prev, ...updates };
+      const next = normalizeAppSettings({ ...prev, ...updates });
       chrome.storage.local.set({ settings: next }, () => cb?.());
       return next;
     });
@@ -90,13 +75,14 @@ function useChromeStorage() {
   const setRecords = useCallback((arg: WatchRecord[] | ((prev: WatchRecord[]) => WatchRecord[])) => {
     if (typeof arg === 'function') {
       setRecordsState((prev) => {
-        const next = arg(prev);
+        const next = normalizeRecords(arg(prev));
         if (isExtension) chrome.storage.local.set({ records: next });
         return next;
       });
     } else {
-      setRecordsState(arg);
-      if (isExtension) chrome.storage.local.set({ records: arg });
+      const next = normalizeRecords(arg);
+      setRecordsState(next);
+      if (isExtension) chrome.storage.local.set({ records: next });
     }
   }, [isExtension]);
 
@@ -109,8 +95,8 @@ function useChromeStorage() {
     if (!isExtension) return;
     const listener = (changes: Record<string, { newValue?: unknown }>, area: string) => {
       if (area === 'local') {
-        if (changes.records?.newValue !== undefined) setRecordsState(changes.records.newValue as WatchRecord[]);
-        if (changes.settings?.newValue !== undefined) setSettingsState({ ...defaultSettings, ...(changes.settings.newValue as object) });
+        if (changes.records?.newValue !== undefined) setRecordsState(normalizeRecords(changes.records.newValue as WatchRecord[]));
+        if (changes.settings?.newValue !== undefined) setSettingsState(normalizeAppSettings(changes.settings.newValue as Partial<AppSettings>));
       }
     };
     chrome.storage.onChanged.addListener(listener);

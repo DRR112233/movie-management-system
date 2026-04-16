@@ -2,6 +2,7 @@ import React from 'react';
 import { motion } from 'motion/react';
 import PosterImage from '@/components/PosterImage';
 import { platformDisplayName } from '@/lib/platformLabels';
+import { PLATFORM_OPTIONS } from '@/lib/platforms';
 import { LayoutGrid, Star, Filter, Search } from 'lucide-react';
 import type { WatchRecord } from '@/types';
 import type { LibraryFilter } from './visualLib';
@@ -56,11 +57,11 @@ export default function LibraryView({
             value={filter.platform}
             onChange={(e) => update('platform', e.target.value)}
           >
-            <option value="all">全部平台</option>
-            <option value="tencent">腾讯视频</option>
-            <option value="iqiyi">爱奇艺</option>
-            <option value="youku">优酷</option>
-            <option value="mgtv">芒果TV</option>
+            {PLATFORM_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.value === 'all' ? '全部平台' : option.label}
+              </option>
+            ))}
           </select>
         </div>
         <div className="flex items-center gap-2">

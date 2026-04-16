@@ -5,6 +5,7 @@ import { Search, BarChart2, Download, Trash2, Plus, Play } from 'lucide-react';
 import { motion } from 'motion/react';
 import { platformDisplayName } from '@/lib/platformLabels';
 import { cn } from '@/lib/utils';
+import { PLATFORM_OPTIONS, SUPPORTED_PLATFORM_VALUES } from '@/lib/platforms';
 import SeasonalDecor from '@/components/SeasonalDecor';
 import SeasonalTree from '@/components/SeasonalTree';
 import PosterImage from '@/components/PosterImage';
@@ -43,8 +44,7 @@ function applyFilters(
   opt: { platform: string; sort: string; keyword: string }
 ): WatchRecord[] {
   let list = records.slice();
-  const supported = new Set(['tencent', 'iqiyi', 'mgtv']);
-  if (opt.platform && opt.platform !== 'all' && supported.has(opt.platform))
+  if (opt.platform && opt.platform !== 'all' && SUPPORTED_PLATFORM_VALUES.has(opt.platform))
     list = list.filter((r) => r.platform === opt.platform);
   if (opt.keyword?.trim()) {
     const kw = opt.keyword.trim().toLowerCase();
@@ -150,17 +150,6 @@ export default function PopupApp() {
       document.body.classList.remove('popup-entry');
     }
   }, [uiMode]);
-
-  useEffect(() => {
-    const el = document.getElementById('popup-shell');
-    if (!el) return;
-    const cs = getComputedStyle(el);
-    const bodyCs = getComputedStyle(document.body);
-    const htmlCs = getComputedStyle(document.documentElement);
-    // #region agent log
-    fetch('http://127.0.0.1:7937/ingest/9cce4214-2fb8-468b-a553-1bfe700a5544',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'f004d7'},body:JSON.stringify({sessionId:'f004d7',runId:'pre-fix',hypothesisId:'B1',location:'src/popup/PopupApp.tsx:style-snapshot',message:'popup frame computed styles',data:{borderWidth:cs.borderWidth,borderStyle:cs.borderStyle,borderColor:cs.borderColor,boxShadow:cs.boxShadow,borderRadius:cs.borderRadius,backgroundColor:cs.backgroundColor,bodyMargin:bodyCs.margin,bodyBg:bodyCs.backgroundColor,htmlBg:htmlCs.backgroundColor},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
-  }, []);
 
   const totalCount = filtered.length;
   const progressVals = filtered
@@ -396,10 +385,11 @@ export default function PopupApp() {
           value={platformFilter}
           onChange={(e) => setPlatformFilter(e.target.value)}
         >
-          <option value="all">全部</option>
-          <option value="tencent">腾讯视频</option>
-          <option value="iqiyi">爱奇艺</option>
-          <option value="mgtv">芒果TV</option>
+          {PLATFORM_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
         </select>
         <select
           className="text-sm glass-input px-3 py-2 cursor-pointer rounded-lg min-h-[36px]"

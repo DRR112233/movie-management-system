@@ -2,8 +2,12 @@ import { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { platformDisplayName } from '@/lib/platformLabels';
 import type { Movie } from './types';
-
-type RecommendItem = { title: string; year?: string; reason?: string; poster_url?: string };
+import {
+  buildRecommendationPreferencesFromMovies,
+  enrichRecommendationPosters,
+  fetchRecommendations,
+  type RecommendItem,
+} from '@/lib/recommendations';
 
 export default function GalleryStats({ movies }: { movies: Movie[] }) {
   const [recommendLoading, setRecommendLoading] = useState(false);
@@ -95,64 +99,20 @@ export default function GalleryStats({ movies }: { movies: Movie[] }) {
   }, [stats.total, stats.platforms, stats.topGenres, stats.avgProgress, stats.done, stats.favorites, stats.rated]);
 
   /** 与 visual/StatsView 智能推荐同一套：GET_RECOMMENDATIONS + GET_POSTER_FOR_TITLE */
-  function handleRecommend() {
-    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
+  async function handleRecommend() {
     setRecommendLoading(true);
     setRecommendList([]);
-    const prefs = {
-      nonce: Date.now(),
-      genres: stats.genreListKeys.slice(0, 8),
-      actors: [] as string[],
-      directors: [] as string[],
-      userRated: movies
-        .filter((m) => typeof m.myRating === 'number' && !Number.isNaN(m.myRating))
-        .slice(0, 30)
-        .map((m) => ({
-          title: m.title || '',
-          year: m.year ? String(m.year) : '',
-          user_rating: Number(m.myRating),
-        })),
-      userFavorites: movies
-        .filter((m) => m.favorite)
-        .slice(0, 30)
-        .map((m) => ({
-          title: m.title || '',
-          year: m.year ? String(m.year) : '',
-        })),
-      watchedTitles: movies
-        .filter((m) => (m.title || '').trim())
-        .slice(0, 150)
-        .map((m) => ({
-          title: (m.title || '').trim(),
-          year: m.year ? String(m.year) : '',
-        })),
-    };
-    chrome.runtime.sendMessage(
-      { type: 'GET_RECOMMENDATIONS', preferences: prefs },
-      (res: { ok?: boolean; list?: { title: string; year?: string; reason?: string }[]; error?: string }) => {
-        setRecommendLoading(false);
-        if (res?.ok && Array.isArray(res.list) && res.list.length) {
-          setRecommendList(res.list);
-          res.list.forEach((item, i) => {
-            chrome.runtime.sendMessage(
-              { type: 'GET_POSTER_FOR_TITLE', title: item.title, year: item.year },
-              (r: { ok?: boolean; poster_url?: string }) => {
-                if (r?.ok && r.poster_url)
-                  setRecommendList((prev) => {
-                    const next = [...prev];
-                    if (next[i]) next[i] = { ...next[i], poster_url: r.poster_url };
-                    return next;
-                  });
-              }
-            );
-          });
-        } else {
-          setRecommendList([
-            { title: res?.error || '暂无推荐，请先配置大模型 API Key 并完成部分元数据匹配' },
-          ]);
-        }
-      }
+    const result = await fetchRecommendations(
+      buildRecommendationPreferencesFromMovies(movies, stats.genreListKeys.slice(0, 8))
     );
+    if (!result.ok) {
+      setRecommendLoading(false);
+      setRecommendList([{ title: result.error }]);
+      return;
+    }
+    const enriched = await enrichRecommendationPosters(result.list);
+    setRecommendList(enriched);
+    setRecommendLoading(false);
   }
 
   return (

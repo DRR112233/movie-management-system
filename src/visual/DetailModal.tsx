@@ -37,6 +37,8 @@ export default function DetailModal({ record, onClose, onUpdateFeedback, onUpdat
   const [review, setReview] = useState('');
   const [favorite, setFavorite] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
+  const [editYear, setEditYear] = useState('');
+  const [editRuntime, setEditRuntime] = useState('');
   const [editDirector, setEditDirector] = useState('');
   const [editCast, setEditCast] = useState('');
   const [editGenres, setEditGenres] = useState('');
@@ -50,6 +52,8 @@ export default function DetailModal({ record, onClose, onUpdateFeedback, onUpdat
     setUserRating(record.user_rating != null ? Number(record.user_rating) : null);
     setReview((record.user_review || '').trim());
     setFavorite(record.favorite === true);
+    setEditYear((m.year || record.raw_meta?.year || '').toString().trim());
+    setEditRuntime(m.runtime != null ? String(m.runtime) : '');
     setEditDirector((m.director || '').trim());
     setEditCast(Array.isArray(m.cast) ? m.cast.join(', ') : '');
     setEditGenres(Array.isArray(m.genres) ? m.genres.join(', ') : '');
@@ -71,6 +75,8 @@ export default function DetailModal({ record, onClose, onUpdateFeedback, onUpdat
   const progress = record.progress_percent != null ? Number(record.progress_percent) : (record.raw_meta?.progress != null ? Number(record.raw_meta.progress) : 0);
   const platformLabel = platformDisplayName(record.platform);
   const title = (record.title || record.url || '').trim() || '未命名';
+  const yearText = (m.year || record.raw_meta?.year || '').toString().trim();
+  const runtimeText = m.runtime != null ? String(m.runtime).trim() : '';
 
   const handleRating = (v: number) => {
     setUserRating(v);
@@ -88,11 +94,14 @@ export default function DetailModal({ record, onClose, onUpdateFeedback, onUpdat
   };
 
   const handleSaveMeta = () => {
+    const year = editYear.trim() || undefined;
+    const runtimeNum = Number(editRuntime);
+    const runtime = Number.isFinite(runtimeNum) && runtimeNum > 0 ? Math.round(runtimeNum) : undefined;
     const director = editDirector.trim() || undefined;
     const cast = editCast.trim() ? editCast.split(/[,，、]/).map((s) => s.trim()).filter(Boolean) : undefined;
     const genres = editGenres.trim() ? editGenres.split(/[,，、]/).map((s) => s.trim()).filter(Boolean) : undefined;
     const overview = editOverview.trim() || undefined;
-    onUpdateMeta(record.id, { director, cast, genres, overview });
+    onUpdateMeta(record.id, { year, runtime, director, cast, genres, overview });
     setIsEditing(false);
   };
 
@@ -152,8 +161,8 @@ export default function DetailModal({ record, onClose, onUpdateFeedback, onUpdat
                 <span className="bg-[var(--color-primary)] text-[var(--color-primary-text)] px-2 py-0.5 rounded-md font-medium">
                   {platformLabel || '—'}
                 </span>
-                {m.year && <span>{m.year}</span>}
-                {m.runtime && <span>· {m.runtime} 分钟</span>}
+                {yearText && <span>{yearText}</span>}
+                {runtimeText && <span>· {runtimeText} 分钟</span>}
                 {record.tmdb_id ? <span>· 已匹配</span> : <span>· 未匹配</span>}
               </div>
             </div>
@@ -221,6 +230,26 @@ export default function DetailModal({ record, onClose, onUpdateFeedback, onUpdat
           <div className="mt-8 space-y-4">
             {isEditing ? (
               <div className="space-y-4 bg-white/50 p-4 rounded-xl border border-black/10">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="text-xs font-bold opacity-70 text-[var(--color-text)]">年份</label>
+                    <input
+                      className="w-full mt-1 p-2 rounded border border-black/10 bg-white/50 glass-input text-[var(--color-text)]"
+                      value={editYear}
+                      onChange={(e) => setEditYear(e.target.value)}
+                      placeholder="如 2024"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold opacity-70 text-[var(--color-text)]">时长（分钟）</label>
+                    <input
+                      className="w-full mt-1 p-2 rounded border border-black/10 bg-white/50 glass-input text-[var(--color-text)]"
+                      value={editRuntime}
+                      onChange={(e) => setEditRuntime(e.target.value)}
+                      placeholder="如 120"
+                    />
+                  </div>
+                </div>
                 <div>
                   <label className="text-xs font-bold opacity-70 text-[var(--color-text)]">类型</label>
                   <input
@@ -273,6 +302,14 @@ export default function DetailModal({ record, onClose, onUpdateFeedback, onUpdat
                 </div>
                 <p className="leading-relaxed opacity-90 text-[var(--color-text)]">{m.overview || '暂无简介'}</p>
                 <div className="grid grid-cols-2 gap-4 text-sm">
+                  <div>
+                    <span className="opacity-60 block text-xs uppercase tracking-wider text-[var(--color-text)]">年份</span>
+                    <span className="font-medium text-[var(--color-primary-text)]">{yearText || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="opacity-60 block text-xs uppercase tracking-wider text-[var(--color-text)]">时长</span>
+                    <span className="font-medium text-[var(--color-primary-text)]">{runtimeText ? `${runtimeText} 分钟` : '—'}</span>
+                  </div>
                   <div>
                     <span className="opacity-60 block text-xs uppercase tracking-wider text-[var(--color-text)]">导演</span>
                     <span className="font-medium text-[var(--color-primary-text)]">{director || '—'}</span>

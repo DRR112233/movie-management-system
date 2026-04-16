@@ -15,6 +15,12 @@ import {
   Tooltip,
   Legend,
 } from 'recharts';
+import {
+  buildRecommendationPreferencesFromRecords,
+  enrichRecommendationPosters,
+  fetchRecommendations,
+  type RecommendItem,
+} from '@/lib/recommendations';
 
 function useElementRect(ref: React.RefObject<HTMLElement>, id: string) {
   const [rect, setRect] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
@@ -26,11 +32,6 @@ function useElementRect(ref: React.RefObject<HTMLElement>, id: string) {
       const w = Math.round(r.width);
       const h = Math.round(r.height);
       setRect({ w, h });
-      // #region agent log
-      if (w <= 0 || h <= 0) {
-        fetch('http://127.0.0.1:7937/ingest/9cce4214-2fb8-468b-a553-1bfe700a5544',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'f004d7'},body:JSON.stringify({sessionId:'f004d7',runId:'pre-fix',hypothesisId:'RC2',location:'src/visual/StatsView.tsx:rect',message:'chart rect invalid',data:{id,w,h},timestamp:Date.now()})}).catch(()=>{});
-      }
-      // #endregion
     };
     update();
     const ro = new ResizeObserver(() => update());
@@ -146,7 +147,7 @@ interface StatsViewProps {
 export default function StatsView({ records }: StatsViewProps) {
   const { theme } = useTheme();
   const [recommendLoading, setRecommendLoading] = useState(false);
-  const [recommendList, setRecommendList] = useState<{ title: string; year?: string; reason?: string; poster_url?: string }[]>([]);
+  const [recommendList, setRecommendList] = useState<RecommendItem[]>([]);
   const genreCardRef = useRef<HTMLDivElement | null>(null);
   const actorCardRef = useRef<HTMLDivElement | null>(null);
   const directorCardRef = useRef<HTMLDivElement | null>(null);
@@ -294,42 +295,6 @@ export default function StatsView({ records }: StatsViewProps) {
     };
   }, [records]);
 
-  useEffect(() => {
-    try {
-      const topGenre = stats.genreList.slice(0, 10).map((x) => x.key);
-      const topActor = stats.actorList.slice(0, 10).map((x) => x.key);
-      const topDirector = stats.directorList.slice(0, 10).map((x) => x.key);
-      const data = {
-        genreMax: Math.max(0, ...topGenre.map((s) => String(s).length)),
-        actorMax: Math.max(0, ...topActor.map((s) => String(s).length)),
-        directorMax: Math.max(0, ...topDirector.map((s) => String(s).length)),
-        genreCardW: genreCardRef.current?.clientWidth ?? null,
-        actorCardW: actorCardRef.current?.clientWidth ?? null,
-        directorCardW: directorCardRef.current?.clientWidth ?? null,
-      };
-      // #region agent log
-      fetch('http://127.0.0.1:7937/ingest/9cce4214-2fb8-468b-a553-1bfe700a5544',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'f004d7'},body:JSON.stringify({sessionId:'f004d7',runId:'pre-fix',hypothesisId:'C1',location:'src/visual/StatsView.tsx:measure',message:'label lengths + card widths',data,timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
-    } catch {}
-  }, [stats.genreList, stats.actorList, stats.directorList]);
-
-  useEffect(() => {
-    const nodes: Array<{ id: string; el: HTMLDivElement | null }> = [
-      { id: 'platform', el: platformChartRef.current },
-      { id: 'year', el: yearChartRef.current },
-      { id: 'genre', el: genreChartRef.current },
-      { id: 'actor', el: actorChartRef.current },
-      { id: 'director', el: directorChartRef.current },
-    ];
-    const snap = nodes.map(({ id, el }) => {
-      const r = el?.getBoundingClientRect();
-      return { id, w: r ? Math.round(r.width) : null, h: r ? Math.round(r.height) : null };
-    });
-    // #region agent log
-    fetch('http://127.0.0.1:7937/ingest/9cce4214-2fb8-468b-a553-1bfe700a5544',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'f004d7'},body:JSON.stringify({sessionId:'f004d7',runId:'pre-fix',hypothesisId:'RC1',location:'src/visual/StatsView.tsx:chart-rects',message:'chart container rects',data:{snap},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
-  }, []);
-
   const yAxisWidth = useMemo(() => {
     const maxLen = (arr: { key: string }[]) => Math.max(0, ...arr.slice(0, 10).map((x) => String(x.key || '').length));
     // 这里用更紧凑的字宽估计，并设置更小上限；全名仍可通过 Tooltip 查看
@@ -338,9 +303,6 @@ export default function StatsView({ records }: StatsViewProps) {
     const actor = calc(maxLen(stats.actorList));
     const director = calc(maxLen(stats.directorList));
     const shared = Math.max(genre, actor, director);
-    // #region agent log
-    fetch('http://127.0.0.1:7937/ingest/9cce4214-2fb8-468b-a553-1bfe700a5544',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'f004d7'},body:JSON.stringify({sessionId:'f004d7',runId:'pre-fix',hypothesisId:'AL1',location:'src/visual/StatsView.tsx:yAxisWidth',message:'yAxis widths computed',data:{genre,actor,director,shared},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
     return { genre, actor, director, shared };
   }, [stats.genreList, stats.actorList, stats.directorList]);
 
@@ -387,56 +349,20 @@ export default function StatsView({ records }: StatsViewProps) {
     };
   }, [stats]);
 
-  const handleRecommend = () => {
-    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
+  const handleRecommend = async () => {
     setRecommendLoading(true);
     setRecommendList([]);
-    const prefs = {
-      nonce: Date.now(),
-      genres: stats.genreList.slice(0, 8).map((x) => x.key),
-      actors: [] as string[],
-      directors: [] as string[],
-      userRated: records
-        .filter((r) => typeof r.user_rating === 'number' && !Number.isNaN(r.user_rating))
-        .slice(0, 30)
-        .map((r) => ({
-          title: r.title || '',
-          year: r.tmdb_meta?.year ? String(r.tmdb_meta.year) : '',
-          user_rating: Number(r.user_rating),
-        })),
-      userFavorites: records
-        .filter((r) => r.favorite)
-        .slice(0, 30)
-        .map((r) => ({
-          title: r.title || '',
-          year: r.tmdb_meta?.year ? String(r.tmdb_meta.year) : '',
-        })),
-      watchedTitles: records
-        .filter((r) => (r.title || '').trim())
-        .slice(0, 150)
-        .map((r) => ({
-          title: (r.title || '').trim(),
-          year: r.tmdb_meta?.year ? String(r.tmdb_meta.year) : '',
-        })),
-    };
-    chrome.runtime.sendMessage({ type: 'GET_RECOMMENDATIONS', preferences: prefs }, (res: { ok?: boolean; list?: { title: string; year?: string; reason?: string }[]; error?: string }) => {
+    const result = await fetchRecommendations(
+      buildRecommendationPreferencesFromRecords(records, stats.genreList.slice(0, 8).map((x) => x.key))
+    );
+    if (!result.ok) {
       setRecommendLoading(false);
-      if (res?.ok && Array.isArray(res.list) && res.list.length) {
-        setRecommendList(res.list);
-        res.list.forEach((item, i) => {
-          chrome.runtime.sendMessage({ type: 'GET_POSTER_FOR_TITLE', title: item.title, year: item.year }, (r: { ok?: boolean; poster_url?: string }) => {
-            if (r?.ok && r.poster_url)
-              setRecommendList((prev) => {
-                const next = [...prev];
-                if (next[i]) next[i] = { ...next[i], poster_url: r.poster_url };
-                return next;
-              });
-          });
-        });
-      } else {
-        setRecommendList([{ title: res?.error || '暂无推荐，请先配置大模型 API Key 并完成部分元数据匹配' }]);
-      }
-    });
+      setRecommendList([{ title: result.error }]);
+      return;
+    }
+    const enriched = await enrichRecommendationPosters(result.list);
+    setRecommendList(enriched);
+    setRecommendLoading(false);
   };
 
   return (

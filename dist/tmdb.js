@@ -7,13 +7,7 @@
   const IMAGE_BASE = 'https://image.tmdb.org/t/p/w500';
   /** TMDB 约 40–50 次/秒，此处 50ms 约 20 次/秒，留余量避免 429 */
   const MIN_DELAY_MS = 50;
-  // #region agent log (debug)
-  function __dbg(payload){
-    try{
-      fetch('http://127.0.0.1:7937/ingest/9cce4214-2fb8-468b-a553-1bfe700a5544',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'0daf2d'},body:JSON.stringify({sessionId:'0daf2d',timestamp:Date.now(),runId:'tmdb-miss',...(payload||{})})}).catch(()=>{});
-    }catch(e){}
-  }
-  // #endregion
+  function __dbg(){ }
   let lastError = null; // { status?: number, message?: string, baseHost?: string, usedProxy?: boolean }
   /** 若设置中填了 TMDB 代理 URL，则请求走代理；否则直连 api.themoviedb.org */
   async function getBase(){
@@ -139,6 +133,48 @@
     }
   }
 
+  async function requestTmdbJson(path, params, debugMeta){
+    const [apiKey, token] = await Promise.all([getApiKey(), getAccessToken()]);
+    if(!apiKey && !token) throw new Error('TMDB 未配置');
+    const searchParams = new URLSearchParams(params || {});
+    if(apiKey) searchParams.set('api_key', apiKey);
+    __dbg({
+      hypothesisId:'H7',
+      location:'tmdb.js:requestTmdbJson',
+      message:'auth mode',
+      data:{
+        kind: debugMeta?.kind || '',
+        hasApiKey:!!apiKey,
+        apiKeyLen:(apiKey||'').length,
+        hasToken:!!token,
+        tokenLen:(token||'').length,
+        usesApiKeyParam:!!apiKey
+      }
+    });
+    const base = await getBase();
+    const fullPath = path.startsWith('/') ? path : ('/' + path);
+    const primaryUrl = base + fullPath + '?' + searchParams.toString();
+    lastError = null;
+    try{
+      return await fetchJson(primaryUrl);
+    }catch(e){
+      const msg = (e && e.message) ? String(e.message) : '';
+      const is400 = msg.includes('TMDB 400');
+      const isProxy = base !== DEFAULT_BASE;
+      if(is400 && isProxy){
+        __dbg({
+          hypothesisId:'H2',
+          location:'tmdb.js:requestTmdbJson',
+          message:'proxy 400, retry direct',
+          data:{ kind: debugMeta?.kind || '', path: fullPath, lang: debugMeta?.lang || '' }
+        });
+        const directUrl = DEFAULT_BASE + fullPath + '?' + searchParams.toString();
+        return fetchJson(directUrl);
+      }
+      throw e;
+    }
+  }
+
   /**
    * 搜索电影或剧集
    * @param {'movie'|'tv'} type
@@ -148,32 +184,21 @@
    * @returns {Promise<{id, title, year, poster_path, ...}[]>}
    */
   async function searchTMDB(type, query, year, lang){
-    const [apiKey, token] = await Promise.all([getApiKey(), getAccessToken()]);
-    if(!apiKey && !token) return [];
     const langCode = lang || 'zh-CN';
     const ck = cacheKey(type, query, year, langCode);
     if(searchCache.has(ck)) return searchCache.get(ck);
     const q = normalizeQuery(query||'');
-    const params = new URLSearchParams({ query: q, language: langCode });
-    if(apiKey) params.set('api_key', apiKey);
-    if(year) params.set(type === 'movie' ? 'year' : 'first_air_date_year', String(year));
-    __dbg({hypothesisId:'H7',location:'tmdb.js:searchTMDB',message:'auth mode',data:{hasApiKey:!!apiKey,apiKeyLen:(apiKey||'').length,hasToken:!!token,tokenLen:(token||'').length,usesApiKeyParam:!!apiKey}});
-    const base = await getBase();
-    const url = base + '/search/' + type + '?' + params.toString();
+    if(!q) return [];
     try {
-      lastError = null;
-      let data = null;
-      try{
-        data = await fetchJson(url);
-      }catch(e){
-        const msg = (e && e.message) ? String(e.message) : '';
-        const is400 = msg.includes('TMDB 400');
-        const isProxy = base !== DEFAULT_BASE;
-        if(is400 && isProxy){
-          __dbg({hypothesisId:'H2',location:'tmdb.js:searchTMDB',message:'proxy 400, retry direct',data:{type,lang:langCode}});
-          data = await fetchJson(DEFAULT_BASE + '/search/' + type + '?' + params.toString());
-        } else throw e;
-      }
+      const data = await requestTmdbJson(
+        '/search/' + type,
+        {
+          query: q,
+          language: langCode,
+          ...(year ? { [type === 'movie' ? 'year' : 'first_air_date_year']: String(year) } : {})
+        },
+        { kind: 'search', lang: langCode }
+      );
       const list = (data.results || []).slice(0, 10).map(r => ({
         id: r.id,
         title: type === 'movie' ? r.title : r.name,
@@ -198,32 +223,13 @@
    * @returns {Promise<{tmdb_id, tmdb_type, tmdb_meta}|null>}
    */
   async function searchMulti(query, lang){
-    const [apiKey, token] = await Promise.all([getApiKey(), getAccessToken()]);
-    if(!apiKey && !token) return null;
     const q = normalizeQuery(query);
     if(!q) return null;
     const langCode = lang || 'zh-CN';
     const ck = 'multi|' + q.toLowerCase() + '|' + langCode;
     if(multiSearchCache.has(ck)) return multiSearchCache.get(ck);
-    const params = new URLSearchParams({ query: q, language: langCode });
-    if(apiKey) params.set('api_key', apiKey);
-    __dbg({hypothesisId:'H7',location:'tmdb.js:searchMulti',message:'auth mode',data:{hasApiKey:!!apiKey,apiKeyLen:(apiKey||'').length,hasToken:!!token,tokenLen:(token||'').length,usesApiKeyParam:!!apiKey}});
-    const base = await getBase();
-    const url = base + '/search/multi?' + params.toString();
     try {
-      lastError = null;
-      let data = null;
-      try{
-        data = await fetchJson(url);
-      }catch(e){
-        const msg = (e && e.message) ? String(e.message) : '';
-        const is400 = msg.includes('TMDB 400');
-        const isProxy = base !== DEFAULT_BASE;
-        if(is400 && isProxy){
-          __dbg({hypothesisId:'H2',location:'tmdb.js:searchMulti',message:'proxy 400, retry direct',data:{lang:langCode}});
-          data = await fetchJson(DEFAULT_BASE + '/search/multi?' + params.toString());
-        } else throw e;
-      }
+      const data = await requestTmdbJson('/search/multi', { query: q, language: langCode }, { kind: 'multi', lang: langCode });
       const raw = data.results || [];
       const list = raw.filter(r => r.media_type === 'movie' || r.media_type === 'tv');
       lastMultiDebug = { query: q, total: raw.length, movieTv: list.length };
@@ -250,29 +256,10 @@
    * @returns {Promise<{runtime, poster_path, genres, cast, director, overview, vote_average, ...}>}
    */
   async function getTMDBDetails(type, id){
-    const [apiKey, token] = await Promise.all([getApiKey(), getAccessToken()]);
-    if(!apiKey && !token) return null;
     const ck = type + '|' + id;
     if(detailsCache.has(ck)) return detailsCache.get(ck);
-    const params = new URLSearchParams({ language: 'zh-CN', append_to_response: 'credits' });
-    if(apiKey) params.set('api_key', apiKey);
-    __dbg({hypothesisId:'H7',location:'tmdb.js:getTMDBDetails',message:'auth mode',data:{hasApiKey:!!apiKey,apiKeyLen:(apiKey||'').length,hasToken:!!token,tokenLen:(token||'').length,usesApiKeyParam:!!apiKey}});
-    const base = await getBase();
-    const url = base + '/' + type + '/' + id + '?' + params.toString();
     try {
-      lastError = null;
-      let data = null;
-      try{
-        data = await fetchJson(url);
-      }catch(e){
-        const msg = (e && e.message) ? String(e.message) : '';
-        const is400 = msg.includes('TMDB 400');
-        const isProxy = base !== DEFAULT_BASE;
-        if(is400 && isProxy){
-          __dbg({hypothesisId:'H2',location:'tmdb.js:getTMDBDetails',message:'proxy 400, retry direct',data:{type}});
-          data = await fetchJson(DEFAULT_BASE + '/' + type + '/' + id + '?' + params.toString());
-        } else throw e;
-      }
+      const data = await requestTmdbJson('/' + type + '/' + id, { language: 'zh-CN', append_to_response: 'credits' }, { kind: 'details' });
       const credits = data.credits || {};
       const director = (credits.crew || []).find(c => c.job === 'Director');
       const cast = (credits.cast || []).slice(0, 5).map(c => c.name);
@@ -306,26 +293,9 @@
    * @returns {Promise<{id, title, year, poster_path, overview, vote_average}[]>}
    */
   async function getRecommendations(type, id, lang){
-    const [apiKey, token] = await Promise.all([getApiKey(), getAccessToken()]);
-    if(!apiKey && !token) return [];
     const langCode = lang || 'zh-CN';
-    const params = new URLSearchParams({ language: langCode });
-    if(apiKey) params.set('api_key', apiKey);
-    const base = await getBase();
-    const url = base + '/' + type + '/' + id + '/recommendations?' + params.toString();
     try{
-      lastError = null;
-      let data = null;
-      try{
-        data = await fetchJson(url);
-      }catch(e){
-        const msg = (e && e.message) ? String(e.message) : '';
-        const is400 = msg.includes('TMDB 400');
-        const isProxy = base !== DEFAULT_BASE;
-        if(is400 && isProxy){
-          data = await fetchJson(DEFAULT_BASE + '/' + type + '/' + id + '/recommendations?' + params.toString());
-        } else throw e;
-      }
+      const data = await requestTmdbJson('/' + type + '/' + id + '/recommendations', { language: langCode }, { kind: 'recommendations', lang: langCode });
       const list = (data && data.results ? data.results : []).slice(0, 20).map(r => ({
         id: r.id,
         title: type === 'movie' ? r.title : r.name,

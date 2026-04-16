@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Settings, Download, Trash2, PlayCircle, PauseCircle } from 'lucide-react';
 import type { Movie } from './types';
@@ -29,6 +29,20 @@ export default function GalleryDashboard({
   const [selectedMovie, setSelectedMovie] = useState<Movie | null>(null);
 
   const matchingTip = useMemo(() => isMatching, [isMatching]);
+  const handleUpdateFromModal = useCallback(
+    (updatedMovie: Movie) => {
+      setSelectedMovie(updatedMovie);
+      onUpdateMovie(updatedMovie);
+    },
+    [onUpdateMovie]
+  );
+
+  useEffect(() => {
+    if (!selectedMovie) return;
+    const latest = movies.find((m) => m.id === selectedMovie.id);
+    if (!latest) return;
+    setSelectedMovie(latest);
+  }, [movies, selectedMovie]);
 
   return (
     <div className="h-screen w-full bg-[#FAFAFA] text-[#1A1A1A] font-sans flex flex-col overflow-hidden">
@@ -128,7 +142,7 @@ export default function GalleryDashboard({
           <GalleryModal
             movie={selectedMovie}
             onClose={() => setSelectedMovie(null)}
-            onUpdate={onUpdateMovie}
+            onUpdate={handleUpdateFromModal}
             disableEditing={isMatching}
           />
         )}

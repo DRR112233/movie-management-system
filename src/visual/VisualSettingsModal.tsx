@@ -3,27 +3,8 @@ import { motion } from 'motion/react';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { AppSettings } from '@/types';
-
-const defaultSettings: AppSettings = {
-  defaultPlatform: 'all',
-  defaultSort: 'desc',
-  minProgress: '',
-  metadataSource: 'tmdb',
-  tmdbProxyBaseUrl: '',
-  tmdbApiKey: '',
-  tmdbAccessToken: '',
-  llmProvider: 'deepseek',
-  llmApiKey: '',
-  llmBaseUrl: '',
-  llmModel: 'gpt-3.5-turbo',
-  customCss: '',
-  visualCss: '',
-  fontPreset: 'playful',
-  bgmEnabled: false,
-  bgmVolume: 0.2,
-  bgmAudioDataUrl: '',
-  bgmAudioName: '',
-};
+import { DEFAULT_SETTINGS, normalizeAppSettings } from '@/lib/appSettings';
+import { PLATFORM_OPTIONS } from '@/lib/platforms';
 
 interface VisualSettingsModalProps {
   isOpen: boolean;
@@ -42,7 +23,7 @@ export default function VisualSettingsModal({
   variant = 'classic',
 }: VisualSettingsModalProps) {
   const g = variant === 'gallery';
-  const [form, setForm] = useState<AppSettings>(defaultSettings);
+  const [form, setForm] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [showCustomLlm, setShowCustomLlm] = useState(false);
   const [verifyStatus, setVerifyStatus] = useState<{ ok: boolean; msg?: string } | null>(null);
   const [tmdbVerifyStatus, setTmdbVerifyStatus] = useState<{ ok: boolean; msg?: string } | null>(null);
@@ -54,13 +35,12 @@ export default function VisualSettingsModal({
       const justOpened = !wasOpenRef.current;
       wasOpenRef.current = true;
       if (justOpened) {
-        const merged = { ...defaultSettings, ...initialSettings };
-        const visualCss = (merged.visualCss || '').trim() ? merged.visualCss : merged.customCss;
-        setForm({ ...merged, visualCss, customCss: visualCss });
+        const normalized = normalizeAppSettings(initialSettings);
+        setForm(normalized);
         setVerifyStatus(null);
         setTmdbVerifyStatus(null);
         setLlmVerifyStatus(null);
-        setShowCustomLlm((merged.llmProvider || '') === 'custom');
+        setShowCustomLlm((normalized.llmProvider || '') === 'custom');
       } else {
         setShowCustomLlm((form.llmProvider || '') === 'custom');
       }
@@ -75,9 +55,32 @@ export default function VisualSettingsModal({
   };
 
   const handleSave = () => {
-    const next = { ...form, visualCss: form.visualCss || '', customCss: form.visualCss || '' };
+    const next = normalizeAppSettings(form);
     onSave(next);
     onClose();
+  };
+
+  const sendVerifyMessage = (
+    type: 'TEST_CONNECTION' | 'TEST_TMDB' | 'TEST_LLM',
+    setter: (value: { ok: boolean; msg?: string } | null) => void,
+    successMessage: string
+  ) => {
+    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
+      setter({ ok: false, msg: '扩展环境不可用' });
+      return;
+    }
+    setter(null);
+    chrome.runtime.sendMessage(
+      { type, settings: normalizeAppSettings(form) },
+      (r: { ok?: boolean; error?: string }) => {
+        if (chrome.runtime.lastError) {
+          setter({ ok: false, msg: chrome.runtime.lastError.message || '验证失败' });
+          return;
+        }
+        if (r?.ok) setter({ ok: true, msg: successMessage });
+        else setter({ ok: false, msg: r?.error || '验证失败' });
+      }
+    );
   };
 
   const handlePickBgm = (file: File | null) => {
@@ -103,57 +106,15 @@ export default function VisualSettingsModal({
   };
 
   const handleVerify = () => {
-    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
-      setVerifyStatus({ ok: false, msg: '扩展环境不可用' });
-      return;
-    }
-    setVerifyStatus(null);
-    chrome.storage.local.get(['settings'], (res) => {
-      const prev = res.settings;
-      chrome.storage.local.set({ settings: form }, () => {
-        chrome.runtime.sendMessage({ type: 'TEST_CONNECTION', settings: form }, (r: { ok?: boolean; error?: string }) => {
-          chrome.storage.local.set({ settings: prev || form }, () => {});
-          if (r?.ok) setVerifyStatus({ ok: true, msg: '连接成功' });
-          else setVerifyStatus({ ok: false, msg: r?.error || '验证失败' });
-        });
-      });
-    });
+    sendVerifyMessage('TEST_CONNECTION', setVerifyStatus, '连接成功');
   };
 
   const handleVerifyTmdb = () => {
-    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
-      setTmdbVerifyStatus({ ok: false, msg: '扩展环境不可用' });
-      return;
-    }
-    setTmdbVerifyStatus(null);
-    chrome.storage.local.get(['settings'], (res) => {
-      const prev = res.settings;
-      chrome.storage.local.set({ settings: form }, () => {
-        chrome.runtime.sendMessage({ type: 'TEST_TMDB', settings: form }, (r: { ok?: boolean; error?: string }) => {
-          chrome.storage.local.set({ settings: prev || form }, () => {});
-          if (r?.ok) setTmdbVerifyStatus({ ok: true, msg: 'TMDB 连接成功' });
-          else setTmdbVerifyStatus({ ok: false, msg: r?.error || 'TMDB 验证失败' });
-        });
-      });
-    });
+    sendVerifyMessage('TEST_TMDB', setTmdbVerifyStatus, 'TMDB 连接成功');
   };
 
   const handleVerifyLlm = () => {
-    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
-      setLlmVerifyStatus({ ok: false, msg: '扩展环境不可用' });
-      return;
-    }
-    setLlmVerifyStatus(null);
-    chrome.storage.local.get(['settings'], (res) => {
-      const prev = res.settings;
-      chrome.storage.local.set({ settings: form }, () => {
-        chrome.runtime.sendMessage({ type: 'TEST_LLM', settings: form }, (r: { ok?: boolean; error?: string }) => {
-          chrome.storage.local.set({ settings: prev || form }, () => {});
-          if (r?.ok) setLlmVerifyStatus({ ok: true, msg: '大模型连接成功' });
-          else setLlmVerifyStatus({ ok: false, msg: r?.error || '大模型验证失败' });
-        });
-      });
-    });
+    sendVerifyMessage('TEST_LLM', setLlmVerifyStatus, '大模型连接成功');
   };
 
   if (!isOpen) return null;
@@ -233,11 +194,11 @@ export default function VisualSettingsModal({
           <div>
             <label className={labelCls}>默认平台</label>
             <select className={field} value={form.defaultPlatform} onChange={(e) => update('defaultPlatform', e.target.value)}>
-              <option value="all">全部</option>
-              <option value="tencent">腾讯视频</option>
-              <option value="iqiyi">爱奇艺</option>
-              <option value="youku">优酷</option>
-              <option value="mgtv">芒果TV</option>
+              {PLATFORM_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
             </select>
           </div>
           <div>

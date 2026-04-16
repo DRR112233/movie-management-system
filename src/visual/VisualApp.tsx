@@ -6,6 +6,7 @@ import { applyLibraryFilter, toCSV, type LibraryFilter } from './visualLib';
 import { LayoutGrid, BarChart2, Download, Trash2, RefreshCw, Settings, Play, Flower2, Sun, Leaf, Snowflake, Dices, Pause, Music, X as XIcon, Award, Sparkles } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '@/lib/utils';
+import { normalizeAppSettings } from '@/lib/appSettings';
 import SeasonalDecor from '@/components/SeasonalDecor';
 import SeasonalTree from '@/components/SeasonalTree';
 import DetailModal from './DetailModal';
@@ -35,6 +36,7 @@ export default function VisualApp() {
     settings,
     tmdbStatus,
     setTmdbStatus,
+    isMatching,
     load,
     clearRecords,
     updateFeedback,
@@ -43,7 +45,6 @@ export default function VisualApp() {
     pauseTmdbMatch,
     isExtension,
   } = useVisualRecords();
-  const isMatching = tmdbStatus.startsWith('正在');
   const [activeTab, setActiveTab] = useState<'library' | 'stats'>('library');
   const [filter, setFilter] = useState<LibraryFilter>(defaultFilter);
   const [detailRecord, setDetailRecord] = useState<WatchRecord | null>(null);
@@ -82,7 +83,7 @@ export default function VisualApp() {
 
   const handleSaveSettings = useCallback(
     (s: AppSettings) => {
-      if (isExtension) chrome.storage.local.set({ settings: s }, () => load());
+      if (isExtension) chrome.storage.local.set({ settings: normalizeAppSettings(s) }, () => load());
     },
     [isExtension, load]
   );
@@ -126,6 +127,48 @@ export default function VisualApp() {
     });
   }, [setTheme]);
 
+  const handleDetailUpdateFeedback = useCallback(
+    (recordId: string, user_rating: number | null, user_review: string, favorite: boolean) => {
+      setDetailRecord((prev) => {
+        if (!prev || prev.id !== recordId) return prev;
+        return {
+          ...prev,
+          user_rating,
+          user_review,
+          favorite,
+        };
+      });
+      updateFeedback(recordId, user_rating, user_review, favorite);
+    },
+    [updateFeedback]
+  );
+
+  const handleDetailUpdateMeta = useCallback(
+    (recordId: string, tmdb_meta: Partial<WatchRecord['tmdb_meta']>) => {
+      setDetailRecord((prev) => {
+        if (!prev || prev.id !== recordId) return prev;
+        const patch = (tmdb_meta || {}) as Partial<NonNullable<WatchRecord['tmdb_meta']>>;
+        const mergedMeta: NonNullable<WatchRecord['tmdb_meta']> = { ...(prev.tmdb_meta || {}) };
+        if (patch.year !== undefined) mergedMeta.year = patch.year;
+        if (patch.runtime !== undefined) mergedMeta.runtime = patch.runtime;
+        if (patch.director !== undefined) mergedMeta.director = patch.director;
+        if (patch.cast !== undefined) {
+          mergedMeta.cast = Array.isArray(patch.cast) ? patch.cast : patch.cast ? [String(patch.cast)] : [];
+        }
+        if (patch.genres !== undefined) {
+          mergedMeta.genres = Array.isArray(patch.genres) ? patch.genres : patch.genres ? [String(patch.genres)] : [];
+        }
+        if (patch.overview !== undefined) mergedMeta.overview = patch.overview;
+        return {
+          ...prev,
+          tmdb_meta: mergedMeta,
+        };
+      });
+      updateMeta(recordId, tmdb_meta);
+    },
+    [updateMeta]
+  );
+
   const seasonIcons = {
     spring: <Flower2 size={20} />,
     summer: <Sun size={20} />,
@@ -149,6 +192,13 @@ export default function VisualApp() {
     }
     el.textContent = css;
   }, [settings.visualCss, settings.customCss]);
+
+  useEffect(() => {
+    if (!detailRecord) return;
+    const latest = records.find((r) => r.id === detailRecord.id);
+    if (!latest) return;
+    setDetailRecord(latest);
+  }, [records, detailRecord]);
 
   useEffect(() => {
     const preset = settings.fontPreset || 'playful';
@@ -181,9 +231,6 @@ export default function VisualApp() {
   const addToast = useCallback((t: Omit<ToastItem, 'id'>) => {
     const id = 't_' + Date.now() + '_' + Math.random().toString(16).slice(2, 8);
     setToasts((prev) => [{ id, ...t }, ...prev].slice(0, 4));
-    // #region agent log
-    fetch('http://127.0.0.1:7937/ingest/9cce4214-2fb8-468b-a553-1bfe700a5544',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'f004d7'},body:JSON.stringify({sessionId:'f004d7',runId:'pre-fix',hypothesisId:'F1',location:'src/visual/VisualApp.tsx:addToast',message:'toast enqueued',data:{kind:t.kind,title:t.title},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
   }, []);
 
   const achievementState = useMemo(() => {
@@ -331,9 +378,6 @@ export default function VisualApp() {
         audioRef.current = null;
         throw e;
       });
-      // #region agent log
-      fetch('http://127.0.0.1:7937/ingest/9cce4214-2fb8-468b-a553-1bfe700a5544',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'f004d7'},body:JSON.stringify({sessionId:'f004d7',runId:'pre-fix',hypothesisId:'A1',location:'src/visual/VisualApp.tsx:startBgm',message:'bgm started',data:{volume:audio.volume,hasAudio:true},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
     } catch (e: any) {
       addToast({ kind: 'error', title: 'BGM 启动失败', desc: e?.message ? String(e.message) : '可能被浏览器阻止自动播放' });
     }
@@ -344,17 +388,6 @@ export default function VisualApp() {
       audioRef.current.volume = Math.max(0, Math.min(1, Number(settings.bgmVolume ?? 0.2)));
     }
   }, [settings.bgmEnabled, settings.bgmVolume, stopBgm]);
-
-  useEffect(() => {
-    const el = document.getElementById('visual-shell');
-    if (!el) return;
-    const cs = getComputedStyle(el);
-    const bodyCs = getComputedStyle(document.body);
-    const htmlCs = getComputedStyle(document.documentElement);
-    // #region agent log
-    fetch('http://127.0.0.1:7937/ingest/9cce4214-2fb8-468b-a553-1bfe700a5544',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'f004d7'},body:JSON.stringify({sessionId:'f004d7',runId:'pre-fix',hypothesisId:'B2',location:'src/visual/VisualApp.tsx:style-snapshot',message:'visual frame computed styles',data:{borderWidth:cs.borderWidth,borderStyle:cs.borderStyle,borderColor:cs.borderColor,boxShadow:cs.boxShadow,borderRadius:cs.borderRadius,backgroundColor:cs.backgroundColor,bodyMargin:bodyCs.margin,bodyBg:bodyCs.backgroundColor,htmlBg:htmlCs.backgroundColor},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
-  }, []);
 
   useEffect(() => {
     try {
@@ -629,8 +662,8 @@ export default function VisualApp() {
       <DetailModal
         record={detailRecord}
         onClose={() => setDetailRecord(null)}
-        onUpdateFeedback={updateFeedback}
-        onUpdateMeta={updateMeta}
+        onUpdateFeedback={handleDetailUpdateFeedback}
+        onUpdateMeta={handleDetailUpdateMeta}
       />
       <VisualSettingsModal
         isOpen={settingsOpen}

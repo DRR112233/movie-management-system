@@ -1,31 +1,13 @@
 import { useState, useEffect, useCallback } from 'react';
 import type { WatchRecord, AppSettings } from '@/types';
-
-const defaultSettings: AppSettings = {
-  defaultPlatform: 'all',
-  defaultSort: 'desc',
-  minProgress: '',
-  metadataSource: 'tmdb',
-  tmdbProxyBaseUrl: '',
-  tmdbApiKey: '',
-  tmdbAccessToken: '',
-  llmProvider: 'deepseek',
-  llmApiKey: '',
-  llmBaseUrl: '',
-  llmModel: 'gpt-3.5-turbo',
-  customCss: '',
-  visualCss: '',
-  fontPreset: 'playful',
-  bgmEnabled: false,
-  bgmVolume: 0.2,
-  bgmAudioDataUrl: '',
-  bgmAudioName: '',
-};
+import { DEFAULT_SETTINGS, normalizeAppSettings } from '@/lib/appSettings';
+import { normalizeRecords } from '@/lib/records';
 
 export function useVisualRecords() {
   const [records, setRecords] = useState<WatchRecord[]>([]);
-  const [settings, setSettings] = useState<AppSettings>(defaultSettings);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [tmdbStatus, setTmdbStatus] = useState('');
+  const [isMatching, setIsMatching] = useState(false);
   const isExtension = typeof chrome !== 'undefined' && !!chrome.storage?.local;
 
   const getRecords = useCallback((): Promise<WatchRecord[]> => {
@@ -42,7 +24,7 @@ export function useVisualRecords() {
           return;
         }
         if (resp?.ok && Array.isArray(resp.records)) {
-          resolve(resp.records);
+          resolve(normalizeRecords(resp.records));
         } else resolve([]);
       });
     });
@@ -54,9 +36,7 @@ export function useVisualRecords() {
     });
     if (!isExtension) return;
     chrome.storage.local.get(['settings'], (res) => {
-      const raw = { ...defaultSettings, ...(res.settings || {}) } as AppSettings;
-      const visualCss = (raw.visualCss || '').trim() ? raw.visualCss : raw.customCss;
-      setSettings({ ...raw, visualCss, customCss: visualCss });
+      setSettings(normalizeAppSettings(res.settings || {}));
     });
   }, [getRecords, isExtension]);
 
@@ -72,20 +52,23 @@ export function useVisualRecords() {
     ) => {
       if (area !== 'local') return;
       if (changes.records?.newValue !== undefined)
-        setRecords(changes.records.newValue as WatchRecord[]);
+        setRecords(normalizeRecords(changes.records.newValue as WatchRecord[]));
       if (changes.settings?.newValue !== undefined)
-        setSettings((prev) => {
-          const raw = { ...defaultSettings, ...(changes.settings!.newValue as object) } as AppSettings;
-          const visualCss = (raw.visualCss || '').trim() ? raw.visualCss : raw.customCss;
-          return { ...raw, visualCss, customCss: visualCss };
-        });
-      if (changes.tmdb_progress?.newValue) {
-        const p = changes.tmdb_progress.newValue as { current?: number; total?: number; matched?: number; failed?: number; title?: string };
-        setTmdbStatus(
-          `正在匹配：第 ${p.current ?? 0}/${p.total ?? 0} 条，已成功 ${p.matched ?? 0} 未命中 ${p.failed ?? 0} — ${(p.title ?? '').slice(0, 12)}${(p.title ?? '').length > 12 ? '…' : ''}`
-        );
+        setSettings(normalizeAppSettings(changes.settings!.newValue as Partial<AppSettings>));
+      if (Object.prototype.hasOwnProperty.call(changes, 'tmdb_progress')) {
+        const v = (changes.tmdb_progress as { newValue?: unknown })?.newValue;
+        if (v) {
+          setIsMatching(true);
+          const p = v as { current?: number; total?: number; matched?: number; failed?: number; title?: string };
+          setTmdbStatus(
+            `正在匹配：第 ${p.current ?? 0}/${p.total ?? 0} 条，已成功 ${p.matched ?? 0} 未命中 ${p.failed ?? 0} — ${(p.title ?? '').slice(0, 12)}${(p.title ?? '').length > 12 ? '…' : ''}`
+          );
+        } else {
+          setIsMatching(false);
+        }
       }
       if (changes.tmdb_batch_result?.newValue) {
+        setIsMatching(false);
         const v = changes.tmdb_batch_result.newValue as { matched?: number; failed?: number; remaining?: number };
         setTmdbStatus(
           (v.remaining ?? 0) > 0
@@ -136,34 +119,34 @@ export function useVisualRecords() {
 
   const startTmdbMatch = useCallback(() => {
     if (!isExtension) return;
-    // #region agent log
-    fetch('http://127.0.0.1:7937/ingest/9cce4214-2fb8-468b-a553-1bfe700a5544',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'0daf2d'},body:JSON.stringify({sessionId:'0daf2d',runId:'tmdb-miss',hypothesisId:'H0',location:'src/visual/useVisualRecords.ts:startTmdbMatch',message:'start TMDB batch match',data:{hasProxy:!!(settings.tmdbProxyBaseUrl||'').trim(),metadataSource:settings.metadataSource||'',hasKey:!!(settings.tmdbApiKey||'').trim(),hasToken:!!(settings.tmdbAccessToken||'').trim(),recordsInUI:records.length},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
+    setIsMatching(true);
     setTmdbStatus('正在自动匹配元数据…');
     chrome.storage.local.remove(['tmdb_progress'], () => {});
     chrome.runtime.sendMessage({ type: 'TMDB_BATCH_MATCH', limit: 200 }, (res: { ok?: boolean; matched?: number; failed?: number; remaining?: number; paused?: boolean }) => {
-      // #region agent log
-      fetch('http://127.0.0.1:7937/ingest/9cce4214-2fb8-468b-a553-1bfe700a5544',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'0daf2d'},body:JSON.stringify({sessionId:'0daf2d',runId:'tmdb-miss',hypothesisId:'H0',location:'src/visual/useVisualRecords.ts:startTmdbMatch',message:'TMDB_BATCH_MATCH response',data:{hasRes:!!res,ok:!!res?.ok,matched:res?.matched??null,failed:res?.failed??null,remaining:res?.remaining??null,paused:!!res?.paused},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       if (chrome.runtime.lastError) {
+        setIsMatching(false);
         setTmdbStatus('匹配消息失败：' + (chrome.runtime.lastError.message || '请稍后重试'));
         load();
         return;
       }
       if (!res) {
+        setIsMatching(false);
         setTmdbStatus('匹配请求无响应');
         return;
       }
       if (!res.ok) {
+        setIsMatching(false);
         setTmdbStatus('请先在设置中填写 TMDB 或大模型 API Key');
         load();
         return;
       }
       if (res.paused) {
+        setIsMatching(false);
         setTmdbStatus('已暂停匹配');
         load();
         return;
       }
+      setIsMatching(false);
       setTmdbStatus(
         (res.remaining ?? 0) > 0
           ? `本批完成：成功 ${res.matched ?? 0}，未命中 ${res.failed ?? 0}；剩余 ${res.remaining ?? 0} 条`
@@ -180,6 +163,7 @@ export function useVisualRecords() {
         setTmdbStatus('暂停失败：' + (chrome.runtime.lastError.message || ''));
         return;
       }
+      setIsMatching(false);
       setTmdbStatus('已暂停匹配');
       chrome.storage.local.remove(['tmdb_progress'], () => {});
       load();
@@ -191,6 +175,7 @@ export function useVisualRecords() {
     settings,
     tmdbStatus,
     setTmdbStatus,
+    isMatching,
     getRecords,
     load,
     clearRecords,

@@ -1,21 +1,8 @@
 // background worker (service worker)
 importScripts('tmdb.js', 'llm-meta.js');
 
-// #region agent log (debug helper)
-function __dbgLog(payload){
-  try{
-    fetch('http://127.0.0.1:7242/ingest/09731ca0-552f-48de-83bd-79f519c23742',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({timestamp:Date.now()}, payload||{}))}).catch(()=>{});
-  }catch(e){}
-}
-// #endregion
-
-// #region agent log (this debug session)
-function __dbgLog2(payload){
-  try{
-    fetch('http://127.0.0.1:7937/ingest/9cce4214-2fb8-468b-a553-1bfe700a5544',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'0daf2d'},body:JSON.stringify({sessionId:'0daf2d',timestamp:Date.now(),runId:'tmdb-miss',...(payload||{})})}).catch(()=>{});
-  }catch(e){}
-}
-// #endregion
+function __dbgLog(){ }
+function __dbgLog2(){ }
 
 chrome.runtime.onInstalled.addListener(()=>{
   console.log('观影助手 已安装');
@@ -35,12 +22,205 @@ function mergeMeta(existing, incoming){
     return out;
   }
 
+function normalizeRecords(records){
+  return (Array.isArray(records) ? records : []).map((r) => {
+    if (!r || r.platform !== 'iqiyi' || !r.url) return r;
+    const needSearch = /\/tvg\/|to_page_url|timestamp|\/s\?kw=/i.test(r.url);
+    if (!needSearch) return r;
+    const title = (r.title || '').trim().slice(0, 80);
+    return { ...r, url: 'https://www.iqiyi.com/search/' + encodeURIComponent(title) + '.html' };
+  });
+}
+
+let recordsMutationQueue = Promise.resolve();
+
+function getStoredRecords(){
+  return new Promise((resolve) => {
+    chrome.storage.local.get(['records'], (res) => {
+      resolve(normalizeRecords(res.records || []));
+    });
+  });
+}
+
+function setStoredRecords(records){
+  const next = normalizeRecords(records);
+  return new Promise((resolve) => {
+    chrome.storage.local.set({ records: next }, () => resolve(next));
+  });
+}
+
+function updateStoredRecords(mutator){
+  const task = recordsMutationQueue.then(async () => {
+    const current = await getStoredRecords();
+    const result = await mutator(current);
+    if(result && typeof result === 'object' && Array.isArray(result.records)){
+      const written = await setStoredRecords(result.records);
+      return { ...result, records: written };
+    }
+    const written = await setStoredRecords(result);
+    return { records: written };
+  });
+  recordsMutationQueue = task.catch(() => {});
+  return task;
+}
+
+function mergeTmdbBatchIntoLatest(latestRecords, batchRecords){
+  const batchMap = new Map(
+    (Array.isArray(batchRecords) ? batchRecords : [])
+      .filter((r) => r && r.id)
+      .map((r) => [r.id, r])
+  );
+
+  return latestRecords.map((record) => {
+    const batchRecord = batchMap.get(record.id);
+    if(!batchRecord) return record;
+    if(
+      batchRecord.tmdb_id === record.tmdb_id &&
+      batchRecord.tmdb_type === record.tmdb_type &&
+      batchRecord.tmdb_status === record.tmdb_status &&
+      JSON.stringify(batchRecord.tmdb_meta || {}) === JSON.stringify(record.tmdb_meta || {})
+    ){
+      return record;
+    }
+    return {
+      ...record,
+      tmdb_id: batchRecord.tmdb_id,
+      tmdb_type: batchRecord.tmdb_type,
+      tmdb_status: batchRecord.tmdb_status,
+      tmdb_meta: batchRecord.tmdb_meta,
+    };
+  });
+}
+
+function persistBatchMatchedRecords(batchRecords){
+  return updateStoredRecords((latestRecords) => ({
+    records: mergeTmdbBatchIntoLatest(latestRecords, batchRecords),
+  }));
+}
+
+function trimString(v){
+  return String(v || '').trim();
+}
+
+function normalizeTestSettings(settings){
+  return {
+    metadataSource: trimString(settings?.metadataSource || 'tmdb'),
+    tmdbProxyBaseUrl: trimString(settings?.tmdbProxyBaseUrl),
+    tmdbApiKey: trimString(settings?.tmdbApiKey),
+    tmdbAccessToken: trimString(settings?.tmdbAccessToken),
+    llmProvider: trimString(settings?.llmProvider || 'deepseek'),
+    llmApiKey: trimString(settings?.llmApiKey),
+    llmBaseUrl: trimString(settings?.llmBaseUrl).replace(/\/+$/, ''),
+    llmModel: trimString(settings?.llmModel || 'gpt-3.5-turbo'),
+  };
+}
+
+function hasTmdbConfig(settings){
+  return !!(trimString(settings.tmdbApiKey) || trimString(settings.tmdbAccessToken));
+}
+
+function hasLlmConfig(settings){
+  if ((settings.llmProvider || 'deepseek') === 'custom') return !!trimString(settings.llmBaseUrl);
+  return !!trimString(settings.llmApiKey);
+}
+
+function getTmdbBaseFromSettings(settings){
+  const raw = trimString(settings.tmdbProxyBaseUrl);
+  if (!raw) return 'https://api.themoviedb.org/3';
+  return /(^|\/)3$/.test(raw) ? raw : raw + '/3';
+}
+
+async function testTmdbConnection(settings){
+  const normalized = normalizeTestSettings(settings);
+  if (!hasTmdbConfig(normalized)) throw new Error('TMDB 未配置：请填写 API Key 或 Access Token');
+  const params = new URLSearchParams({ query: 'test', language: 'zh-CN' });
+  if (normalized.tmdbApiKey) params.set('api_key', normalized.tmdbApiKey);
+  const headers = { Accept: 'application/json' };
+  if (normalized.tmdbAccessToken) headers.Authorization = 'Bearer ' + normalized.tmdbAccessToken;
+  const res = await fetch(getTmdbBaseFromSettings(normalized) + '/search/movie?' + params.toString(), {
+    method: 'GET',
+    headers,
+  });
+  if (!res.ok) throw new Error('TMDB 请求失败：HTTP ' + res.status);
+  const data = await res.json();
+  if (!Array.isArray(data?.results)) throw new Error('TMDB 返回格式异常');
+  if (data.results.length === 0) throw new Error('TMDB 请求成功但未返回有效结果');
+  return true;
+}
+
+function getChatCompletionsUrl(provider, baseUrl){
+  const builtIn = {
+    deepseek: 'https://api.deepseek.com/chat/completions',
+    moonshot: 'https://api.moonshot.ai/v1/chat/completions',
+    zhipu: 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
+  };
+  if (provider !== 'custom') return builtIn[provider] || builtIn.deepseek;
+  const base = trimString(baseUrl).replace(/\/+$/, '');
+  return (base.endsWith('/v1') ? base : base + '/v1') + '/chat/completions';
+}
+
+async function testLlmConnection(settings){
+  const normalized = normalizeTestSettings(settings);
+  if (!hasLlmConfig(normalized)) throw new Error('大模型未配置：请填写 API Key 或自定义 API 地址');
+  if (normalized.llmProvider === 'qwen') {
+    if (!normalized.llmApiKey) throw new Error('通义千问未配置 API Key');
+    const res = await fetch('https://dashscope.aliyuncs.com/api/v1/services/aigc/text-generation/generation', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + normalized.llmApiKey,
+      },
+      body: JSON.stringify({
+        model: 'qwen-turbo',
+        input: {
+          messages: [
+            { role: 'system', content: '你是一个连接检测助手。只返回一个 JSON 对象。' },
+            { role: 'user', content: '请返回 {"ok":true}' },
+          ],
+        },
+        parameters: { result_format: 'message' },
+      }),
+    });
+    if (!res.ok) throw new Error('大模型请求失败：HTTP ' + res.status);
+    const data = await res.json();
+    const content = data?.output?.choices?.[0]?.message?.content;
+    if (!trimString(content)) throw new Error('大模型返回为空');
+    return true;
+  }
+
+  const headers = { 'Content-Type': 'application/json' };
+  if (normalized.llmApiKey) headers.Authorization = 'Bearer ' + normalized.llmApiKey;
+  const modelMap = {
+    deepseek: 'deepseek-chat',
+    moonshot: 'moonshot-v1',
+    zhipu: 'glm-4-flash',
+    custom: normalized.llmModel || 'gpt-3.5-turbo',
+  };
+  const res = await fetch(getChatCompletionsUrl(normalized.llmProvider, normalized.llmBaseUrl), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      model: modelMap[normalized.llmProvider] || modelMap.deepseek,
+      messages: [
+        { role: 'system', content: '你是一个连接检测助手。只返回一个 JSON 对象。' },
+        { role: 'user', content: '请返回 {"ok":true}' },
+      ],
+      stream: false,
+    }),
+  });
+  if (!res.ok) throw new Error('大模型请求失败：HTTP ' + res.status);
+  const data = await res.json();
+  const content = data?.choices?.[0]?.message?.content;
+  if (!trimString(content)) throw new Error('大模型返回为空');
+  return true;
+}
+
   chrome.runtime.onMessage.addListener((msg, sender, reply)=>{
   if(!msg || !msg.type) return;
   if(msg.type === 'DBG_LOG'){
     __dbgLog(msg.payload || {location:'background.js',message:'DBG_LOG empty'});
     reply({ok:true});
-    return true;
+    return;
   }
   if(msg.type === 'PING'){
     reply({pong:true});
@@ -67,30 +247,24 @@ function mergeMeta(existing, incoming){
   if(msg.type === 'TEST_CONNECTION'){
     (async () => {
       try {
-        const settings = msg.settings || {};
-        const metadataSource = (settings.metadataSource || 'tmdb').trim();
-        let keyLen = 0, tokenLen = 0, hasLlm = false;
-        if(globalThis.TMDB?.getApiKey){ const k = await globalThis.TMDB.getApiKey(); keyLen = (k||'').length; }
-        if(globalThis.TMDB?.getAccessToken){ const t = await globalThis.TMDB.getAccessToken(); tokenLen = (t||'').length; }
-        if(globalThis.LLM_META?.getSettings){ const s = await globalThis.LLM_META.getSettings(); hasLlm = s.llmProvider === 'custom' ? !!(s.llmBaseUrl || '').trim() : !!(s.llmApiKey || '').trim(); }
-        const hasTmdb = !!(keyLen || tokenLen);
+        const settings = normalizeTestSettings(msg.settings || {});
+        const metadataSource = settings.metadataSource || 'tmdb';
+        const hasTmdb = hasTmdbConfig(settings);
+        const hasLlm = hasLlmConfig(settings);
         if(metadataSource === 'tmdb' && !hasTmdb){ reply({ ok: false, error: 'TMDB 未配置：请填写 API Key 或 Access Token' }); return; }
         if(metadataSource === 'llm' && !hasLlm){ reply({ ok: false, error: '大模型未配置：请填写 API Key 或自定义 API 地址' }); return; }
         if(metadataSource === 'hybrid' && !hasTmdb && !hasLlm){ reply({ ok: false, error: '混合模式需至少配置 TMDB 或大模型其一' }); return; }
         const errors = [];
         if(metadataSource === 'tmdb' || metadataSource === 'hybrid'){
           try{
-            if(!globalThis.TMDB) throw new Error('TMDB 模块未加载');
-            const results = await globalThis.TMDB.searchTMDB('movie', 'test', null);
-            if(!Array.isArray(results)) throw new Error('TMDB 返回格式异常');
+            await testTmdbConnection(settings);
           }catch(e){
             errors.push('TMDB: ' + ((e && e.message) ? String(e.message) : '连接失败'));
           }
         }
         if(metadataSource === 'llm' || metadataSource === 'hybrid'){
           try{
-            if(!globalThis.LLM_META) throw new Error('大模型模块未加载');
-            await globalThis.LLM_META.matchOne('肖申克的救赎', '1994');
+            await testLlmConnection(settings);
           }catch(e){
             errors.push('LLM: ' + ((e && e.message) ? String(e.message) : '连接失败'));
           }
@@ -105,23 +279,11 @@ function mergeMeta(existing, incoming){
   if(msg.type === 'TEST_TMDB'){
     (async () => {
       try {
-        let keyLen = 0, tokenLen = 0;
-        if(globalThis.TMDB?.getApiKey){ const k = await globalThis.TMDB.getApiKey(); keyLen = (k||'').length; }
-        if(globalThis.TMDB?.getAccessToken){ const t = await globalThis.TMDB.getAccessToken(); tokenLen = (t||'').length; }
-        const hasTmdb = !!(keyLen || tokenLen);
-        __dbgLog2({hypothesisId:'H4',location:'background.js:TEST_TMDB',message:'verify start',data:{hasTmdb,keyLen,tokenLen,hasTMDBModule:!!globalThis.TMDB}});
+        const settings = normalizeTestSettings(msg.settings || {});
+        const hasTmdb = hasTmdbConfig(settings);
+        __dbgLog2({hypothesisId:'H4',location:'background.js:TEST_TMDB',message:'verify start',data:{hasTmdb,keyLen:(settings.tmdbApiKey||'').length,tokenLen:(settings.tmdbAccessToken||'').length,hasTMDBModule:!!globalThis.TMDB}});
         if(!hasTmdb){ reply({ ok: false, error: 'TMDB 未配置：请填写 API Key 或 Access Token' }); return; }
-        if(!globalThis.TMDB) throw new Error('TMDB 模块未加载');
-        const results = await globalThis.TMDB.searchTMDB('movie', 'test', null);
-        __dbgLog2({hypothesisId:'H4',location:'background.js:TEST_TMDB',message:'verify search result',data:{resultsLen:Array.isArray(results)?results.length:-1}});
-        if(!Array.isArray(results)) throw new Error('TMDB 返回格式异常');
-        // 空数组也可能是代理/鉴权问题导致的（例如 HTTP 400），此处给出明确失败原因
-        if(results.length === 0){
-          const le = globalThis.TMDB?.getLastError?.() || null;
-          const msg2 = le?.message ? String(le.message) : 'TMDB 搜索无结果';
-          reply({ ok: false, error: 'TMDB 请求失败：' + msg2 });
-          return;
-        }
+        await testTmdbConnection(settings);
         reply({ ok: true });
       } catch(e){
         __dbgLog2({hypothesisId:'H4',location:'background.js:TEST_TMDB',message:'verify failed',data:{err:(e&&e.message)||String(e||'')}});
@@ -134,14 +296,10 @@ function mergeMeta(existing, incoming){
   if(msg.type === 'TEST_LLM'){
     (async () => {
       try {
-        if(!globalThis.LLM_META) throw new Error('大模型模块未加载');
-        let hasLlm = false;
-        if(globalThis.LLM_META?.getSettings){
-          const s = await globalThis.LLM_META.getSettings();
-          hasLlm = s.llmProvider === 'custom' ? !!(s.llmBaseUrl || '').trim() : !!(s.llmApiKey || '').trim();
-        }
+        const settings = normalizeTestSettings(msg.settings || {});
+        const hasLlm = hasLlmConfig(settings);
         if(!hasLlm){ reply({ ok: false, error: '大模型未配置：请填写 API Key 或自定义 API 地址' }); return; }
-        await globalThis.LLM_META.matchOne('肖申克的救赎', '1994');
+        await testLlmConnection(settings);
         reply({ ok: true });
       } catch(e){
         reply({ ok: false, error: (e && e.message) ? String(e.message) : '大模型验证失败' });
@@ -170,15 +328,22 @@ function mergeMeta(existing, incoming){
   if(msg.type === 'TMDB_PAUSE_MATCH'){
     globalThis.__tmdbCancel = true;
     reply({ ok: true, paused: true });
-    return true;
+    return;
   }
   if(msg.type === 'TMDB_BATCH_MATCH'){
     globalThis.__tmdbCancel = false;
     const maxPerRun = Math.min(Number(msg.limit) || 100, 500);
     __dbgLog({runId:'tmdb',hypothesisId:'T1',location:'background.js:TMDB_BATCH_MATCH',message:'batch start',data:{limit:maxPerRun,hasTMDB:!!globalThis.TMDB}});
-    chrome.storage.local.get(['records', 'settings'], async (res) => {
-      const records = res.records || [];
-      const settings = res.settings || {};
+    chrome.storage.local.get(['settings'], async (settingsRes) => {
+      let responded = false;
+      const finish = (payload) => {
+        if (responded) return;
+        responded = true;
+        try { reply(payload); } catch (e) {}
+      };
+      try {
+      const records = await getStoredRecords();
+      const settings = settingsRes.settings || {};
       const metadataSource = (settings.metadataSource || 'tmdb').trim();
       let keyLen = 0; let tokenLen = 0; let hasLlm = false;
       try{
@@ -188,9 +353,9 @@ function mergeMeta(existing, incoming){
       }catch(e){}
       const hasTmdb = !!(keyLen || tokenLen);
       __dbgLog2({hypothesisId:'H5',location:'background.js:TMDB_BATCH_MATCH',message:'batch settings',data:{metadataSource,hasTmdb,hasLlm,recordsCount:records.length,toMatchCount:records.filter(r=>r && !r.tmdb_id && r.title).length}});
-      if(metadataSource === 'tmdb' && !hasTmdb){ reply({ ok: false }); return; }
-      if(metadataSource === 'llm' && !hasLlm){ reply({ ok: false }); return; }
-      if(metadataSource === 'hybrid' && !hasTmdb && !hasLlm){ reply({ ok: false }); return; }
+      if(metadataSource === 'tmdb' && !hasTmdb){ finish({ ok: false }); return; }
+      if(metadataSource === 'llm' && !hasLlm){ finish({ ok: false }); return; }
+      if(metadataSource === 'hybrid' && !hasTmdb && !hasLlm){ finish({ ok: false }); return; }
       const toMatch = records.filter(r => r && !r.tmdb_id && r.title);
       const slice = toMatch.slice(0, maxPerRun);
       let matched = 0, failed = 0;
@@ -198,8 +363,9 @@ function mergeMeta(existing, incoming){
       __dbgLog({runId:'tmdb',hypothesisId:'T2',location:'background.js:TMDB_BATCH_MATCH',message:'batch prepared',data:{recordsCount:records.length,toMatch:toMatch.length,slice:slice.length,metadataSource,hasTmdb,hasLlm}});
       for(let i = 0; i < slice.length; i++){
         if(globalThis.__tmdbCancel){
-          chrome.storage.local.set({ records, tmdb_batch_result: { matched, failed, remaining: toMatch.length - slice.length }, tmdb_progress: null }, () => {});
-          reply({ ok: true, matched, failed, total: slice.length, remaining: toMatch.length - slice.length, paused: true });
+          await persistBatchMatchedRecords(records);
+          chrome.storage.local.set({ tmdb_batch_result: { matched, failed, remaining: toMatch.length - slice.length }, tmdb_progress: null }, () => {});
+          finish({ ok: true, matched, failed, total: slice.length, remaining: toMatch.length - slice.length, paused: true });
           return;
         }
         const r = slice[i];
@@ -226,7 +392,7 @@ function mergeMeta(existing, incoming){
               chrome.storage.local.set({ tmdb_progress: { current: i + j + 1, total: slice.length, matched, failed, title } }, ()=>{});
             }
             i += results.length - 1;
-            if((i + 1) % 5 === 0 || i === slice.length - 1) chrome.storage.local.set({ records }, ()=>{});
+            if((i + 1) % 5 === 0 || i === slice.length - 1) await persistBatchMatchedRecords(records);
             continue;
           }
           if(globalThis.__tmdbCancel) break;
@@ -270,22 +436,27 @@ function mergeMeta(existing, incoming){
         chrome.storage.local.set({ tmdb_last_debug: { title: r.title, gotMatch: !!(data && data.tmdb_id), err: errMsg || null, apiInfo } }, ()=>{});
         chrome.storage.local.set({ tmdb_progress: { current: i + 1, total: slice.length, matched, failed, title: r.title } }, ()=>{});
         if((i + 1) % 5 === 0 || i === slice.length - 1){
-          chrome.storage.local.set({ records }, ()=>{});
+          await persistBatchMatchedRecords(records);
         }
         if(globalThis.__tmdbCancel){
           const remaining = Math.max(0, toMatch.length - (i + 1));
-          chrome.storage.local.set({ records, tmdb_batch_result: { matched, failed, remaining }, tmdb_progress: null }, () => {
-            reply({ ok: true, matched, failed, total: slice.length, remaining, paused: true });
+          await persistBatchMatchedRecords(records);
+          chrome.storage.local.set({ tmdb_batch_result: { matched, failed, remaining }, tmdb_progress: null }, () => {
+            finish({ ok: true, matched, failed, total: slice.length, remaining, paused: true });
           });
           return;
         }
       }
       const remaining = Math.max(0, toMatch.length - slice.length);
       __dbgLog({runId:'tmdb',hypothesisId:'T6',location:'background.js:TMDB_BATCH_MATCH',message:'batch done',data:{matched,failed,total:slice.length,remaining}});
-      chrome.storage.local.set({ records, tmdb_batch_result: { matched, failed, remaining } }, () => {
+      await persistBatchMatchedRecords(records);
+      chrome.storage.local.set({ tmdb_batch_result: { matched, failed, remaining }, tmdb_progress: null }, () => {
         __dbgLog({runId:'tmdb',hypothesisId:'T7',location:'background.js:TMDB_BATCH_MATCH',message:'batch written to storage',data:{matched,failed,remaining}});
-        reply({ ok: true, matched, failed, total: slice.length, remaining });
+        finish({ ok: true, matched, failed, total: slice.length, remaining });
       });
+      } catch (e) {
+        finish({ ok: false, error: (e && e.message) ? String(e.message) : 'TMDB_BATCH_MATCH_failed' });
+      }
     });
     return true;
   }
@@ -294,22 +465,20 @@ function mergeMeta(existing, incoming){
     if(!recordId || !tmdb_id || !tmdb_type || !globalThis.TMDB) return reply({ ok: false });
     globalThis.TMDB.getTMDBDetails(tmdb_type, tmdb_id).then(meta => {
       if(!meta) return reply({ ok: false });
-      chrome.storage.local.get(['records'], (res) => {
-        const records = (res.records || []).map(r => {
+      updateStoredRecords((records) => ({
+        records: records.map(r => {
           if(r.id !== recordId) return r;
           const merged = mergeMeta(r.tmdb_meta, meta);
           return { ...r, tmdb_id: meta.tmdb_id, tmdb_type: meta.tmdb_type, tmdb_meta: merged, tmdb_status: 'manual' };
-        });
-        chrome.storage.local.set({ records }, () => reply({ ok: true }) );
-      });
+        })
+      })).then(() => reply({ ok: true })).catch(() => reply({ ok: false }));
     }).catch(() => reply({ ok: false }));
     return true;
   }
 
   if(msg.type === 'SAVE_RECORDS'){
     const incoming = Array.isArray(msg.records) ? msg.records : [];
-    chrome.storage.local.get(['records'], (res)=>{
-      const existing = res.records || [];
+    updateStoredRecords((existing)=>{
       // 记录已有的 id 和 url 以便去重
       const idSet = new Set(existing.map(r=>r.id).filter(Boolean));
       const urlSet = new Set(existing.map(r=>r.url).filter(Boolean));
@@ -331,26 +500,16 @@ function mergeMeta(existing, incoming){
         added++;
       });
       
-      chrome.storage.local.set({records: existing}, ()=>{
-        reply({ok:true, added, skipped});
-      });
-    });
+      return { records: existing, added, skipped };
+    }).then((result) => {
+      reply({ok:true, added: result.added || 0, skipped: result.skipped || 0});
+    }).catch(() => reply({ ok:false, added:0, skipped:0 }));
     return true; // async
   }
   if(msg.type === 'GET_RECORDS'){
     __dbgLog({runId:'bg',hypothesisId:'G1',location:'background.js:GET_RECORDS',message:'GET_RECORDS received',data:{}});
     chrome.storage.local.get(['records'], (res)=>{
-      let existing = res.records || [];
-      // 爱奇艺：坏链或旧搜索格式 /s?kw= 会 404，统一改为 /search/关键词.html
-      existing = existing.map(r => {
-        if (!r || r.platform !== 'iqiyi' || !r.url) return r;
-        const needSearch = /\/tvg\/|to_page_url|timestamp|\/s\?kw=/i.test(r.url);
-        if (needSearch) {
-          const title = (r.title || '').trim().slice(0, 80);
-          return { ...r, url: 'https://www.iqiyi.com/search/' + encodeURIComponent(title) + '.html' };
-        }
-        return r;
-      });
+      const existing = normalizeRecords(res.records || []);
       __dbgLog({runId:'bg',hypothesisId:'G1',location:'background.js:GET_RECORDS',message:'GET_RECORDS replying',data:{count:existing.length}});
       reply({ok:true, records: existing});
     });
@@ -610,9 +769,9 @@ function mergeMeta(existing, incoming){
   }
 
   if(msg.type === 'CLEAR_RECORDS'){
-    chrome.storage.local.remove(['records'], ()=>{
-      reply({ok:true});
-    });
+    updateStoredRecords(() => ({ records: [] }))
+      .then(() => reply({ok:true}))
+      .catch(() => reply({ok:false}));
     return true;
   }
 
@@ -620,19 +779,20 @@ function mergeMeta(existing, incoming){
   if(msg.type === 'UPDATE_RECORD_META'){
     const { recordId, tmdb_meta: patch } = msg;
     if(!recordId || !patch || typeof patch !== 'object') return reply({ ok: false });
-    chrome.storage.local.get(['records'], (res) => {
-      const records = res.records || [];
+    updateStoredRecords((records) => {
       const idx = records.findIndex(r => r && r.id === recordId);
-      if(idx < 0){ reply({ ok: false }); return; }
+      if(idx < 0) return { ok: false, records };
       const r = records[idx];
       const merged = { ...(r.tmdb_meta || {}) };
+      if(patch.year !== undefined) merged.year = patch.year;
+      if(patch.runtime !== undefined) merged.runtime = patch.runtime;
       if(patch.director !== undefined) merged.director = patch.director;
       if(patch.cast !== undefined) merged.cast = Array.isArray(patch.cast) ? patch.cast : (patch.cast ? [patch.cast] : []);
       if(patch.genres !== undefined) merged.genres = Array.isArray(patch.genres) ? patch.genres : (patch.genres ? [patch.genres] : []);
       if(patch.overview !== undefined) merged.overview = patch.overview;
       records[idx] = { ...r, tmdb_meta: merged };
-      chrome.storage.local.set({ records }, () => reply({ ok: true }) );
-    });
+      return { ok: true, records };
+    }).then((result) => reply({ ok: result.ok !== false })).catch(() => reply({ ok: false }));
     return true;
   }
 
@@ -640,18 +800,17 @@ function mergeMeta(existing, incoming){
   if(msg.type === 'UPDATE_RECORD_FEEDBACK'){
     const { recordId, user_rating, user_review, favorite } = msg;
     if(!recordId) return reply({ ok: false });
-    chrome.storage.local.get(['records'], (res) => {
-      const records = res.records || [];
+    updateStoredRecords((records) => {
       const idx = records.findIndex(r => r && r.id === recordId);
-      if(idx < 0){ reply({ ok: false }); return; }
+      if(idx < 0) return { ok: false, records };
       const r = records[idx];
       const next = { ...r };
       if(user_rating !== undefined) next.user_rating = user_rating == null || user_rating === '' ? null : Math.min(10, Math.max(0, Number(user_rating)));
       if(user_review !== undefined) next.user_review = user_review == null ? '' : String(user_review).trim();
       if(favorite !== undefined) next.favorite = !!favorite;
       records[idx] = next;
-      chrome.storage.local.set({ records }, () => reply({ ok: true }) );
-    });
+      return { ok: true, records };
+    }).then((result) => reply({ ok: result.ok !== false })).catch(() => reply({ ok: false }));
     return true;
   }
 });
