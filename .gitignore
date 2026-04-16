@@ -1,0 +1,8 @@
+node_modules/
+.cursor/
+.cursorrules
+*.log
+
+# 额外文档/说明：后续发布仅保留整理后的 README.md
+UI-FILES.md
+部署TMDB代理-Windows.md
